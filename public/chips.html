@@ -27,13 +27,23 @@
     const res = await fetch(location.pathname + '?_=' + Date.now(), { cache: 'no-store' });
     const text = await res.text();
     const m = text.match(/data-build="(\d+)"/);
-    if (m && m[1] !== myBuild) { location.reload(true); }
+    if (m && m[1] !== myBuild) {
+      // 카운팅 중이면 리로드로 유실되지 않게 건너뜀 (localStorage 백업 기준)
+      let counting = false;
+      try {
+        counting = ['세종방향','포천방향'].some(d => {
+          const saved = JSON.parse(localStorage.getItem('chipsCounter:' + d) || '{}');
+          return Object.values(saved).some(v => Number(v) > 0);
+        });
+      } catch {}
+      if (!counting) location.reload(true);
+    }
   } catch {}
 })();
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js';
-import { getFirestore, doc, collection, onSnapshot, setDoc, increment, serverTimestamp, arrayUnion } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+import { getFirestore, doc, collection, onSnapshot, setDoc, writeBatch, increment, serverTimestamp, arrayUnion } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 
 const FB = { apiKey:"AIzaSyAjjEtx4Rkf7yGRaymWf9_tmUzf-yQ16Qg", authDomain:"heart-pop.firebaseapp.com", projectId:"heart-pop", storageBucket:"heart-pop.firebasestorage.app", messagingSenderId:"711616458234", appId:"1:711616458234:web:bb3de45e0be2f6102c0843" };
 const APPID = 'heart-pop-app-prod';
@@ -51,6 +61,16 @@ const db   = getFirestore(app);
 const ALL_LOCS = ['창고','세종방향','포천방향'];
 let stocks  = { '창고': {}, '세종방향': {}, '포천방향': {} };  // from Firestore
 let counters= { '세종방향': Object.fromEntries(FL.map(f=>[f,0])), '포천방향': Object.fromEntries(FL.map(f=>[f,0])) };
+// 카운터 localStorage 백업/복원 (방향별) — 새로고침·탭 종료에도 카운팅 유지
+function persistCounters() {
+  try { DIRS.forEach(d => localStorage.setItem('chipsCounter:' + d, JSON.stringify(counters[d]))); } catch {}
+}
+try {
+  DIRS.forEach(d => {
+    const saved = JSON.parse(localStorage.getItem('chipsCounter:' + d) || '{}');
+    FL.forEach(f => { const v = Math.floor(Number(saved[f])); if (v > 0) counters[d][f] = v; });
+  });
+} catch {}
 let dir     = lockedDir || '세종방향';
 let authOk  = false;
 let saving  = false;
@@ -336,27 +356,34 @@ async function save() {
   if (!authOk||saving) return;
   const items = FL.filter(f=>c()[f]>0);
   if (!items.length) { showToast('판매된 항목 없음', false); return; }
+  // 재고보다 많이 센 품목이 있으면 음수 재고가 되므로 확인받음
+  const over = items.filter(f => c()[f] > (Number(stocks[dir][f]) || 0));
+  if (over.length) {
+    const msg = over.map(f => `${f}: 재고 ${Number(stocks[dir][f]) || 0}개 / 카운팅 ${c()[f]}개`).join('\n');
+    if (!confirm(`재고보다 많이 센 품목이 있어요. 저장하면 재고가 음수가 됩니다.\n\n${msg}\n\n그래도 저장할까요?`)) return;
+  }
   saving=true; render();
   try {
     const sold = Object.fromEntries(items.map(f=>[f, c()[f]]));
-    // 재고 차감
-    const upd = Object.fromEntries(items.map(f=>[f, increment(-sold[f])]));
-    await setDoc(refs[dir], upd, { merge:true });
-    // 일자별 판매 이력 기록 (KST 기준)
     const kstDate = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
     const logData = { updatedAt: serverTimestamp() };
     items.forEach(f => { logData[`${dir}_${f}`] = increment(sold[f]); });
-    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',kstDate), logData, { merge:true });
+    // 재고 차감 + 일자별 판매 이력을 원자적으로 함께 기록
+    const batch = writeBatch(db);
+    batch.set(refs[dir], Object.fromEntries(items.map(f=>[f, increment(-sold[f])])), { merge:true });
+    batch.set(doc(db,'artifacts',APPID,'public','data','chipSalesLog',kstDate), logData, { merge:true });
+    await batch.commit();
     const s = items.map(f=>`${f}${sold[f]}`).join(' · ');
     counters[dir] = Object.fromEntries(FL.map(f=>[f,0]));
+    persistCounters();
     const kstTime = new Date(Date.now() + 9*3600*1000).toISOString().slice(11,19);
     saveHistory.unshift({ id: Date.now(), time: kstTime, dir, date: kstDate, sold: {...sold}, text: s });
     showToast(`[${dir}] 저장!`, true);
   } catch(e) { showToast('오류: '+e.message, false); }
   finally { saving=false; render(); }
 }
-function inc(f){ c()[f]=(c()[f]||0)+1; render(); }
-function dec(f){ c()[f]=Math.max(0,(c()[f]||0)-1); render(); }
+function inc(f){ c()[f]=(c()[f]||0)+1; persistCounters(); render(); }
+function dec(f){ c()[f]=Math.max(0,(c()[f]||0)-1); persistCounters(); render(); }
 function setDir(d){ dir=d; render(); }
 
 // 품목 하나 되돌리기
@@ -365,9 +392,11 @@ async function revertItem(histId, flavor) {
   if (!h || !h.sold[flavor]) return;
   const qty = h.sold[flavor];
   try {
-    await setDoc(refs[h.dir], { [flavor]: increment(+qty) }, { merge: true });
-    const logUpd = {}; logUpd[`${h.dir}_${flavor}`] = increment(-qty);
-    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',h.date), logUpd, { merge: true });
+    const logUpd = { updatedAt: serverTimestamp() }; logUpd[`${h.dir}_${flavor}`] = increment(-qty);
+    const batch = writeBatch(db);
+    batch.set(refs[h.dir], { [flavor]: increment(+qty) }, { merge: true });
+    batch.set(doc(db,'artifacts',APPID,'public','data','chipSalesLog',h.date), logUpd, { merge: true });
+    await batch.commit();
     delete h.sold[flavor];
     h.text = Object.entries(h.sold).filter(([,v])=>v>0).map(([f,v])=>`${f}${v}`).join(' · ');
     if (!h.text) saveHistory = saveHistory.filter(x=>x.id!==histId);
@@ -383,10 +412,12 @@ async function revertAll(histId) {
   if (!items.length) return;
   try {
     const invUpd = Object.fromEntries(items.map(([f,v])=>[f, increment(+v)]));
-    await setDoc(refs[h.dir], invUpd, { merge: true });
     const logUpd = { updatedAt: serverTimestamp() };
     items.forEach(([f,v])=>{ logUpd[`${h.dir}_${f}`] = increment(-v); });
-    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',h.date), logUpd, { merge: true });
+    const batch = writeBatch(db);
+    batch.set(refs[h.dir], invUpd, { merge: true });
+    batch.set(doc(db,'artifacts',APPID,'public','data','chipSalesLog',h.date), logUpd, { merge: true });
+    await batch.commit();
     saveHistory = saveHistory.filter(x=>x.id!==histId);
     showToast(`[${h.dir}] 전체 원복 완료`, true);
   } catch(e) { showToast('오류: '+e.message, false); }
@@ -401,15 +432,17 @@ async function transfer() {
   if (qty > avail) { showToast(`재고 부족 (${xferFrom} ${xferFlavor}: ${avail}개)`, false); return; }
   transferring = true; render();
   try {
-    await setDoc(refs[xferFrom], { [xferFlavor]: increment(-qty) }, { merge: true });
-    await setDoc(refs[xferTo],   { [xferFlavor]: increment(+qty) }, { merge: true });
-    // 이동 기록
     const kstDate = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
     const kstTs = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,19).replace('T',' ');
-    await setDoc(doc(db,'artifacts',APPID,'public','data','chipMovementLog',kstDate),
+    // 출발 차감 + 도착 증가 + 이동 기록을 원자적으로 함께 기록
+    const batch = writeBatch(db);
+    batch.set(refs[xferFrom], { [xferFlavor]: increment(-qty) }, { merge: true });
+    batch.set(refs[xferTo],   { [xferFlavor]: increment(+qty) }, { merge: true });
+    batch.set(doc(db,'artifacts',APPID,'public','data','chipMovementLog',kstDate),
       { entries: arrayUnion({ ts: kstTs, from: xferFrom, to: xferTo, flavor: xferFlavor, qty }) },
       { merge: true }
     );
+    await batch.commit();
     xferAmount = '';
     xferOpen = false;
     showToast(`[${xferFrom}→${xferTo}] ${xferFlavor} ${qty}개 이동 완료`, true);
@@ -420,12 +453,20 @@ async function transfer() {
 // 수동 판매 취소 (재고 복원 + 오늘 판매로그 차감)
 async function manualAdj() {
   if (!authOk || adjLoading || adjQty < 1) return;
+  // 오늘 실제 판매량을 넘겨 원복하면 판매로그가 음수가 되므로 상한 검사
+  const todaySold = Number(todaySalesRaw[`${adjDir}_${adjFlavor}`]) || 0;
+  if (adjQty > todaySold) {
+    showToast(`오늘 ${adjDir} ${adjFlavor} 판매량은 ${todaySold}개예요. 그 이상은 원복할 수 없어요`, false);
+    return;
+  }
   adjLoading = true; render();
   try {
     const kstToday = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
-    await setDoc(refs[adjDir], { [adjFlavor]: increment(+adjQty) }, { merge: true });
-    const logUpd = {}; logUpd[`${adjDir}_${adjFlavor}`] = increment(-adjQty);
-    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',kstToday), logUpd, { merge: true });
+    const logUpd = { updatedAt: serverTimestamp() }; logUpd[`${adjDir}_${adjFlavor}`] = increment(-adjQty);
+    const batch = writeBatch(db);
+    batch.set(refs[adjDir], { [adjFlavor]: increment(+adjQty) }, { merge: true });
+    batch.set(doc(db,'artifacts',APPID,'public','data','chipSalesLog',kstToday), logUpd, { merge: true });
+    await batch.commit();
     showToast(`✅ ${adjDir} ${adjFlavor} ${adjQty}개 원복 완료`, true);
     adjQty = 1;
   } catch(e) { showToast('오류: '+e.message, false); }
