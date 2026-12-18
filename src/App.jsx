@@ -1191,6 +1191,15 @@ export default function App() {
          if (adminViewMode === 'cost' && view === 'admin') col = 'costs';
       }
 
+      // 마감보고 삭제 시 차감됐던 비닐·빵끈 복원 (popBags 있는 보고서만)
+      if (col === 'reports') {
+        const rep = reports.find(r => r.id === id);
+        const assetDir = rep ? assetDirFor(rep.location) : null;
+        if (assetDir && rep.popBags > 0) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
+            { '비닐': increment(rep.popBags), '빵끈': increment(rep.popBags) }, { merge: true });
+        }
+      }
       await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', col, id));
       setDeleteConfirmId(null);
     } catch (e) { setAlertMessage("삭제 오류: " + e.message); }
@@ -1244,13 +1253,13 @@ export default function App() {
     const _oldTea = (Number(editData.teaSales?.count)||0) * TEA_UNIT_PRICE;
     const _newChip = ((Number(updated.chipSales?.freeCount)||0)+(Number(updated.chipSales?.taxCount)||0)) * CHIP_UNIT_PRICE;
     const _newTea = (Number(updated.teaSales?.count)||0) * TEA_UNIT_PRICE;
-    const oldBags = editData.popBags ?? popBagsFrom(Number(editData.totalSales)||0, _oldChip, _oldTea);
+    const oldBags = editData.popBags ?? null; // 과거 보고서(popBags 없음)는 차감된 적 없어 보정 안 함
     const newBags = popBagsFrom(total, _newChip, _newTea);
     updated.popBags = newBags;
     try {
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', id), updated, { merge: true });
       const assetDir = assetDirFor(updated.location);
-      const diff = newBags - oldBags;
+      const diff = oldBags === null ? 0 : newBags - oldBags;
       if (assetDir && diff !== 0) {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
           { '비닐': increment(-diff), '빵끈': increment(-diff) }, { merge: true });
