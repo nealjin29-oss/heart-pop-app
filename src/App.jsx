@@ -52,6 +52,7 @@ const WORKER_PINS = (() => { try { return JSON.parse(import.meta.env.VITE_WORKER
 const ADMIN_PWD = import.meta.env.VITE_ADMIN_PWD || '';
 const getWorkerPin = (name) => WORKER_PINS[name] || '0000';
 const HOURLY_RATE = 14000;
+const defaultWorkStart = (dateStr) => { const d = dateStr ? new Date(dateStr + 'T00:00:00') : new Date(); const day = d.getDay(); return (day === 0 || day === 6) ? '08:00' : '09:00'; };
 const PENSION_RATE  = 0.0475;       // 국민연금 근로자 부담
 const HEALTH_RATE   = 0.04067383;   // 건강보험 근로자 부담 (장기요양 포함)
 const EMP_INS_RATE  = 0.009;        // 고용보험 근로자 부담 (기간제 계약 적용)
@@ -572,7 +573,7 @@ export default function App() {
   const [showNoticeForm, setShowNoticeForm] = useState(false);
 
   // 출근 보고 상태
-  const [attendanceForm, setAttendanceForm] = useState({ worker: '', location: '', photo: null, workStart: '09:00', workEnd: '18:00', date: getTodayString() });
+  const [attendanceForm, setAttendanceForm] = useState({ worker: '', location: '', photo: null, workStart: defaultWorkStart(getTodayString()), workEnd: '18:00', date: getTodayString() });
   const [attendanceSubmitting, setAttendanceSubmitting] = useState(false);
   const [attendanceSuccess, setAttendanceSuccess] = useState(false);
 
@@ -2179,7 +2180,7 @@ export default function App() {
             </p>
             <div className="grid grid-cols-3 gap-3 w-full">
               {[
-                { label: '출근', icon: <UserPlus size={26}/>, action: () => { setAttendanceForm({ worker: '', location: '', photo: null, workStart: '09:00', workEnd: '18:00', date: getTodayString() }); setAttendanceSuccess(false); setView('attendance'); }},
+                { label: '출근', icon: <UserPlus size={26}/>, action: () => { setAttendanceForm({ worker: '', location: '', photo: null, workStart: defaultWorkStart(getTodayString()), workEnd: '18:00', date: getTodayString() }); setAttendanceSuccess(false); setView('attendance'); }},
                 { label: '마감', icon: <FileText size={26}/>, action: () => setView('form')},
                 { label: '근로\n계약서', icon: <PenLine size={26}/>, action: () => { setContractViewType('selection'); setDailyContractForm({ worker:'', location:'', workStart:'', workEnd:'', date:getTodayString(), isTemp:false }); setDailyContractSig(''); setDailyContractSaved(false); setTermContractForm({ worker:'', contractStart:getTodayString(), contractEnd:'' }); setTermContractSig(''); setTermContractSaved(false); setView('contract'); }},
                 { label: '오픈\n메뉴얼', icon: <Play size={26}/>, action: () => setView('manual_open')},
@@ -3765,7 +3766,7 @@ export default function App() {
                 </div>
                 <p className="text-xl font-bold text-gray-900">출근 보고 완료!</p>
                 <p className="text-sm text-gray-500">오늘도 좋은 하루 되세요 😊</p>
-                <button onClick={() => { setAttendanceForm({ worker: '', location: '', photo: null, workStart: '09:00', workEnd: '18:00', date: getTodayString(), contractSig: '' }); setAttendanceContractSaved(false); setContractSigUrl(''); setAttendanceSuccess(false); setView('home'); }} className="mt-2 px-6 py-3 bg-gray-900 text-white rounded-xl font-bold text-sm">첫페이지로 이동</button>
+                <button onClick={() => { setAttendanceForm({ worker: '', location: '', photo: null, workStart: defaultWorkStart(getTodayString()), workEnd: '18:00', date: getTodayString(), contractSig: '' }); setAttendanceContractSaved(false); setContractSigUrl(''); setAttendanceSuccess(false); setView('home'); }} className="mt-2 px-6 py-3 bg-gray-900 text-white rounded-xl font-bold text-sm">첫페이지로 이동</button>
               </div>
             ) : (
               <>
@@ -4371,7 +4372,7 @@ export default function App() {
         <header className="bg-white p-5 border-b border-gray-200 sticky top-0 z-20 flex justify-between items-center shadow-sm">
           <button onClick={() => setView('home')} className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors"><ChevronLeft size={14} className="text-gray-700"/><span className="text-xs font-semibold text-gray-700">첫 페이지로</span></button>
           <h1 className="font-bold text-gray-900 text-lg flex items-center gap-1 tracking-tight">❤️ 하트뻥튀기</h1>
-          <button onClick={() => { setAttendanceForm({ worker: '', location: '', photo: null, workStart: '09:00', workEnd: '18:00', date: getTodayString() }); setAttendanceSuccess(false); setView('attendance'); }} className="flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-3 py-2 rounded-xl shadow-sm active:scale-95 transition-all whitespace-nowrap">
+          <button onClick={() => { setAttendanceForm({ worker: '', location: '', photo: null, workStart: defaultWorkStart(getTodayString()), workEnd: '18:00', date: getTodayString() }); setAttendanceSuccess(false); setView('attendance'); }} className="flex items-center gap-1 bg-emerald-600 text-white text-[11px] font-bold px-3 py-2 rounded-xl shadow-sm active:scale-95 transition-all whitespace-nowrap">
             <UserPlus size={14}/> 출근 보고
           </button>
         </header>
