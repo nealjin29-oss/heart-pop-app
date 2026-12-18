@@ -787,17 +787,17 @@ function render() {
       <p class="text-[10px] font-black text-gray-500 mb-1.5 tracking-widest">${g.name} 재고 · ${assetLoc}</p>
       <div class="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
       ${g.items.map(([item,unit])=>{
-        const v=Number(assets[assetLoc][item])||0;
+        const v=Number(assets[assetLoc][item])||0; const step=(item==='비닐'||item==='빵끈')?100:10;
         const total=ALL_LOCS.reduce((sum,d)=>sum+(Number(assets[d][item])||0),0);
         return `<div class="flex items-center gap-1 px-2 py-2">
           <div class="flex-1 min-w-0"><p class="text-[12px] font-bold text-gray-800">${item}</p>
           <p class="text-[9px] text-gray-400">전체 ${total}${unit}</p></div>
-          <button onclick="window._assetAdj('${item}',-10)" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">-10</button>
+          <button onclick="window._assetAdj('${item}',-${step})" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">-${step}</button>
           <button onclick="window._assetAdj('${item}',-1)" class="tap px-2.5 py-1.5 rounded-lg bg-red-50 text-[12px] font-black text-red-500">−</button>
           <button onclick="window._assetSet('${item}')" class="tap w-16 py-1 text-center"><span class="text-[16px] font-black ${v<=0?'text-red-500':'text-gray-900'}">${v}</span><span class="text-[9px] text-gray-400"> ${unit}</span></button>
           <button onclick="window._assetAdj('${item}',1)" class="tap px-2.5 py-1.5 rounded-lg bg-emerald-50 text-[12px] font-black text-emerald-600">+</button>
           <button onclick="window._assetTransfer('${item}')" class="tap px-2 py-1.5 rounded-lg bg-blue-50 text-[10px] font-black text-blue-600">이동</button>
-          <button onclick="window._assetAdj('${item}',10)" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">+10</button>
+          <button onclick="window._assetAdj('${item}',${step})" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">+${step}</button>
         </div>${xferItem===item?`<div class="px-2 py-2 bg-blue-50">
           <p class="text-[10px] font-black text-blue-700 mb-1.5">${item} 이동 · ${assetLoc} →</p>
           <div class="grid grid-cols-2 gap-1 mb-2">${ALL_LOCS.filter(d=>d!==assetLoc).map(d=>`<button onclick="window._xferDest('${d}')" class="tap py-2 rounded-lg text-[11px] font-black ${xferDest===d?'bg-blue-600 text-white':'bg-white text-gray-500 border border-gray-200'}">${d}</button>`).join('')}</div>
