@@ -273,6 +273,27 @@ async function assetAdj(item, delta){
   try { await setDoc(assetRefs[assetLoc], { [item]: increment(delta) }, { merge:true }); }
   catch(e){ showToast('저장 실패', false); }
 }
+async function assetTransfer(item){
+  const from = assetLoc;
+  const others = ALL_LOCS.filter(d=>d!==from);
+  const to = prompt(item+' 이동: '+from+' → 어디로?\n1. '+others[0]+'\n2. '+others[1]+'\n번호를 입력하세요','1');
+  if (to===null) return;
+  const dest = others[Number(to)-1];
+  if (!dest) { showToast('1 또는 2를 입력하세요', false); return; }
+  const cur = Number(assets[from][item])||0;
+  const v = prompt(item+' 이동 수량 ('+from+' 재고 '+cur+') → '+dest, '');
+  if (v===null) return;
+  const n = Number(v);
+  if (!isFinite(n) || n<=0) { showToast('수량을 입력하세요', false); return; }
+  if (n > cur) { showToast(from+' 재고가 부족해요 ('+cur+')', false); return; }
+  try {
+    const batch = writeBatch(db);
+    batch.set(assetRefs[from], { [item]: increment(-n) }, { merge:true });
+    batch.set(assetRefs[dest], { [item]: increment(n) }, { merge:true });
+    await batch.commit();
+    showToast(item+' '+n+' '+from+' → '+dest+' 이동됨');
+  } catch(e){ showToast('이동 실패', false); }
+}
 async function assetSet(item){
   const cur = Number(assets[assetLoc][item])||0;
   const v = prompt(item+' 재고 수량을 입력하세요 ('+assetLoc+')', cur);
@@ -776,6 +797,7 @@ function render() {
           <button onclick="window._assetAdj('${item}',-1)" class="tap px-2.5 py-1.5 rounded-lg bg-red-50 text-[12px] font-black text-red-500">−</button>
           <button onclick="window._assetSet('${item}')" class="tap w-16 py-1 text-center"><span class="text-[16px] font-black ${v<=0?'text-red-500':'text-gray-900'}">${v}</span><span class="text-[9px] text-gray-400"> ${unit}</span></button>
           <button onclick="window._assetAdj('${item}',1)" class="tap px-2.5 py-1.5 rounded-lg bg-emerald-50 text-[12px] font-black text-emerald-600">+</button>
+          <button onclick="window._assetTransfer('${item}')" class="tap px-2 py-1.5 rounded-lg bg-blue-50 text-[10px] font-black text-blue-600">이동</button>
           <button onclick="window._assetAdj('${item}',10)" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">+10</button>
         </div>`;}).join('')}
       </div>
@@ -1223,6 +1245,7 @@ function render() {
   window._assetLoc=v=>{ assetLoc=v; render(); };
   window._assetAdj=assetAdj;
   window._assetSet=assetSet;
+  window._assetTransfer=assetTransfer;
   window._adjDir=v=>{ adjDir=v; render(); };
   window._adjFlavor=v=>{ adjFlavor=v; render(); };
   window._adjQty=d=>{ adjQty=Math.max(1,adjQty+d); render(); };
