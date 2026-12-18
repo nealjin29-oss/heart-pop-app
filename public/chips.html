@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="ko" data-build="1797136782719">
+<html lang="ko" data-build="1797562220671">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>동결건조칩 카운터 v3</title>
+  <title>하트뻥 자산관리</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
@@ -240,7 +240,35 @@ let fcSetOpen = false;
 let fcPrep = '', fcSecPerBag = '';  // 운영 설정 (이 기기에만 기억)
 try { fcPrep = localStorage.getItem('fcPrep') || ''; fcSecPerBag = localStorage.getItem('fcSecPerBag') || ''; } catch {}
 
+// ── 자산관리 (쌍화차·뻥튀기 재고) ─────────────────
+const ASSET_GROUPS = [
+  { name:'쌍화차', items:[['쌍화분말','ea'],['단열종이컵(10oz)','ea'],['뚜껑','ea']] },
+  { name:'뻥튀기', items:[['뻥쌀','kg'],['비닐','ea'],['빵끈','ea']] },
+];
+let assets = { '창고':{}, '세종방향':{}, '포천방향':{} };
+let assetLoc = lockedDir || '세종방향';
+async function assetAdj(item, delta){
+  const cur = Number(assets[assetLoc][item])||0;
+  if (cur + delta < 0) { showToast('재고가 부족해요', false); return; }
+  try { await setDoc(assetRefs[assetLoc], { [item]: increment(delta) }, { merge:true }); }
+  catch(e){ showToast('저장 실패', false); }
+}
+async function assetSet(item){
+  const cur = Number(assets[assetLoc][item])||0;
+  const v = prompt(item+' 재고 수량을 입력하세요 ('+assetLoc+')', cur);
+  if (v===null) return;
+  const n = Number(v);
+  if (!isFinite(n) || n < 0) { showToast('숫자를 입력하세요', false); return; }
+  try { await setDoc(assetRefs[assetLoc], { [item]: n }, { merge:true }); showToast(item+' '+n+' 저장됨'); }
+  catch(e){ showToast('저장 실패', false); }
+}
+
 // ── firebase ─────────────────────────────────────
+const assetRefs = {
+  '창고': doc(db,'artifacts',APPID,'public','data','assetInventory','창고'),
+  '세종방향': doc(db,'artifacts',APPID,'public','data','assetInventory','세종방향'),
+  '포천방향': doc(db,'artifacts',APPID,'public','data','assetInventory','포천방향')
+};
 const refs = {
   '창고': doc(db,'artifacts',APPID,'public','data','chipInventory','창고'),
   '세종방향': doc(db,'artifacts',APPID,'public','data','chipInventory','세종방향'),
@@ -250,6 +278,7 @@ const refs = {
 // 데이터 갱신용 렌더: 매출 예측 탭은 Firestore 데이터를 쓰지 않으므로 입력 중 포커스가 끊기지 않게 건너뜀
 const dataRender = () => { if (tab !== 'forecast') render(); };
 ALL_LOCS.forEach(d => onSnapshot(refs[d], snap => { stocks[d] = snap.exists() ? snap.data() : {}; dataRender(); }));
+ALL_LOCS.forEach(d => onSnapshot(assetRefs[d], snap => { assets[d] = snap.exists() ? snap.data() : {}; dataRender(); }));
 onAuthStateChanged(auth, u => { authOk=!!u; dataRender(); });
 signInAnonymously(auth).catch(()=>{});
 
@@ -610,8 +639,8 @@ function render() {
   // ── 탭 바 ──
   const tabBar = `
   <div class="sticky top-0 z-30 bg-white border-b border-gray-200 px-2 py-1.5">
-    <div class="grid grid-cols-6 gap-0.5 bg-gray-100 rounded-xl p-0.5">
-      ${[['counting','카운팅'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측']].map(([k,label])=>`
+    <div class="grid grid-cols-7 gap-0.5 bg-gray-100 rounded-xl p-0.5">
+      ${[['counting','카운팅'],['assets','자산'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측']].map(([k,label])=>`
         <button onclick="window._tab('${k}')"
           class="tap py-1.5 rounded-[9px] text-[10px] font-black whitespace-nowrap transition-all
             ${tab===k?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${label}</button>
@@ -686,6 +715,31 @@ function render() {
     </div>`;
 
     content = compactStock + dirTab + gridHtml;
+
+  // ── 자산 탭 ──
+  } else if (tab === 'assets') {
+    const locTab = `<div class="px-2 pt-2"><div class="grid grid-cols-3 gap-1 bg-gray-200 rounded-xl p-0.5">
+      ${ALL_LOCS.map(d=>`<button onclick="window._assetLoc('${d}')" class="tap py-2 rounded-[10px] text-[11px] font-black ${assetLoc===d?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${d}</button>`).join('')}
+    </div></div>`;
+    const groups = ASSET_GROUPS.map(g=>`
+    <div class="px-2 pt-3">
+      <p class="text-[10px] font-black text-gray-500 mb-1.5 tracking-widest">${g.name} 재고 · ${assetLoc}</p>
+      <div class="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
+      ${g.items.map(([item,unit])=>{
+        const v=Number(assets[assetLoc][item])||0;
+        const total=ALL_LOCS.reduce((sum,d)=>sum+(Number(assets[d][item])||0),0);
+        return `<div class="flex items-center gap-1 px-2 py-2">
+          <div class="flex-1 min-w-0"><p class="text-[12px] font-bold text-gray-800">${item}</p>
+          <p class="text-[9px] text-gray-400">전체 ${total}${unit}</p></div>
+          <button onclick="window._assetAdj('${item}',-10)" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">-10</button>
+          <button onclick="window._assetAdj('${item}',-1)" class="tap px-2.5 py-1.5 rounded-lg bg-red-50 text-[12px] font-black text-red-500">−</button>
+          <button onclick="window._assetSet('${item}')" class="tap w-16 py-1 text-center"><span class="text-[16px] font-black ${v<=0?'text-red-500':'text-gray-900'}">${v}</span><span class="text-[9px] text-gray-400"> ${unit}</span></button>
+          <button onclick="window._assetAdj('${item}',1)" class="tap px-2.5 py-1.5 rounded-lg bg-emerald-50 text-[12px] font-black text-emerald-600">+</button>
+          <button onclick="window._assetAdj('${item}',10)" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">+10</button>
+        </div>`;}).join('')}
+      </div>
+    </div>`).join('');
+    content = locTab + groups + '<p class="px-3 pt-3 pb-10 text-[9px] text-gray-400">숫자를 누르면 직접 입력할 수 있어요.</p>';
 
   // ── 재고 탭 ──
   } else if (tab === 'stock') {
@@ -1125,6 +1179,9 @@ function render() {
   window._xferDec=()=>{ xferAmount=String(Math.max(0,(parseInt(xferAmount)||0)-1)); render(); };
   window._transfer=transfer;
   window._tab=v=>{ tab=v; render(); };
+  window._assetLoc=v=>{ assetLoc=v; render(); };
+  window._assetAdj=assetAdj;
+  window._assetSet=assetSet;
   window._adjDir=v=>{ adjDir=v; render(); };
   window._adjFlavor=v=>{ adjFlavor=v; render(); };
   window._adjQty=d=>{ adjQty=Math.max(1,adjQty+d); render(); };
