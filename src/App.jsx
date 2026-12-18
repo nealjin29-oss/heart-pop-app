@@ -84,7 +84,10 @@ const getReportChip = (r) => {
   const free = side('freeCount', 'freeAmount'), tax = side('taxCount', 'taxAmount');
   return { free, tax, amount: free.amount + tax.amount, count: free.count + tax.count };
 };
-const TEA_UNIT_PRICE = 6000; // 쌍화차 1개
+const TEA_UNIT_PRICE = 6000;
+const POP_BAG_PRICE = 5000;
+const assetDirFor = (loc) => loc === '상행선' ? '포천방향' : loc === '하행선' ? '세종방향' : null;
+const popBagsFrom = (total, chipAmt, teaAmt) => Math.max(0, Math.round((total - chipAmt - teaAmt) / POP_BAG_PRICE)); // 쌍화차 1개
 // 마감 리포트의 쌍화차 판매 (2026-12 이후 리포트만)
 const getReportTea = (r) => {
   const count = Number(r?.teaSales?.count) || 0;
@@ -1059,6 +1062,9 @@ export default function App() {
       }
 
       const { photos: _photos, ...formDataCore } = formData;
+      const _chipAmt = ((Number(formData.chipSales?.freeCount)||0)+(Number(formData.chipSales?.taxCount)||0)) * CHIP_UNIT_PRICE;
+      const _teaAmt = (Number(formData.teaSales?.count)||0) * TEA_UNIT_PRICE;
+      const popBags = popBagsFrom(total, _chipAmt, _teaAmt);
       await setDoc(docRef, {
         ...formDataCore,
         photos: uploadedPhotos,
@@ -1074,6 +1080,7 @@ export default function App() {
           return { count, amount: count * TEA_UNIT_PRICE };
         })(),
         totalSales: total,
+        popBags,
         checklist: formChecklist,
         timestamp: new Date().toISOString()
       });
@@ -1081,6 +1088,12 @@ export default function App() {
       const snap = await getDoc(docRef);
       if (!snap.exists()) {
         throw new Error('저장 확인 실패 — 다시 시도해 주세요.');
+      }
+      // 뻥튀기 봉지 수만큼 비닐·빵끈 자산 차감
+      const assetDir = assetDirFor(formData.location);
+      if (assetDir && popBags > 0) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
+          { '비닐': increment(-popBags), '빵끈': increment(-popBags) }, { merge: true });
       }
       setShowSubmitModal(true);
       const cashPct = total > 0 ? ((cashVal / total) * 100).toFixed(1) : '0.0';
@@ -1226,8 +1239,22 @@ export default function App() {
       const count = Number(_editTea) || 0;
       updated.teaSales = { count, amount: count * TEA_UNIT_PRICE };
     }
+    // 뻥튀기 봉지 수 변화만큼 비닐·빵끈 자산 보정
+    const _oldChip = ((Number(editData.chipSales?.freeCount)||0)+(Number(editData.chipSales?.taxCount)||0)) * CHIP_UNIT_PRICE;
+    const _oldTea = (Number(editData.teaSales?.count)||0) * TEA_UNIT_PRICE;
+    const _newChip = ((Number(updated.chipSales?.freeCount)||0)+(Number(updated.chipSales?.taxCount)||0)) * CHIP_UNIT_PRICE;
+    const _newTea = (Number(updated.teaSales?.count)||0) * TEA_UNIT_PRICE;
+    const oldBags = editData.popBags ?? popBagsFrom(Number(editData.totalSales)||0, _oldChip, _oldTea);
+    const newBags = popBagsFrom(total, _newChip, _newTea);
+    updated.popBags = newBags;
     try {
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', id), updated, { merge: true });
+      const assetDir = assetDirFor(updated.location);
+      const diff = newBags - oldBags;
+      if (assetDir && diff !== 0) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
+          { '비닐': increment(-diff), '빵끈': increment(-diff) }, { merge: true });
+      }
       setEditReportId(null);
       setEditData(null);
       setAlertMessage("리포트가 성공적으로 수정되었습니다.");
