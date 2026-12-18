@@ -273,26 +273,24 @@ async function assetAdj(item, delta){
   try { await setDoc(assetRefs[assetLoc], { [item]: increment(delta) }, { merge:true }); }
   catch(e){ showToast('저장 실패', false); }
 }
-async function assetTransfer(item){
-  const from = assetLoc;
-  const others = ALL_LOCS.filter(d=>d!==from);
-  const to = prompt(item+' 이동: '+from+' → 어디로?\n1. '+others[0]+'\n2. '+others[1]+'\n번호를 입력하세요','1');
-  if (to===null) return;
-  const dest = others[Number(to)-1];
-  if (!dest) { showToast('1 또는 2를 입력하세요', false); return; }
-  const cur = Number(assets[from][item])||0;
-  const v = prompt(item+' 이동 수량 ('+from+' 재고 '+cur+') → '+dest, '');
-  if (v===null) return;
-  const n = Number(v);
-  if (!isFinite(n) || n<=0) { showToast('수량을 입력하세요', false); return; }
-  if (n > cur) { showToast(from+' 재고가 부족해요 ('+cur+')', false); return; }
-  try {
-    const batch = writeBatch(db);
-    batch.set(assetRefs[from], { [item]: increment(-n) }, { merge:true });
-    batch.set(assetRefs[dest], { [item]: increment(n) }, { merge:true });
+let xferItem=null, xferDest=null, xferQty=0;
+function assetTransferOpen(item){
+  if (xferItem===item) { xferItem=null; render(); return; }
+  xferItem=item; xferDest=ALL_LOCS.filter(d=>d!==assetLoc)[0]; xferQty=0; render();
+}
+async function assetTransferConfirm(){
+  const item=xferItem, from=assetLoc, dest=xferDest, n=xferQty;
+  const cur=Number(assets[from][item])||0;
+  if (!item||!dest||n<=0){ showToast('수량을 선택하세요',false); return; }
+  if (n>cur){ showToast(from+' 재고가 부족해요 ('+cur+')',false); return; }
+  try{
+    const batch=writeBatch(db);
+    batch.set(assetRefs[from],{[item]:increment(-n)},{merge:true});
+    batch.set(assetRefs[dest],{[item]:increment(n)},{merge:true});
     await batch.commit();
+    xferItem=null; xferQty=0;
     showToast(item+' '+n+' '+from+' → '+dest+' 이동됨');
-  } catch(e){ showToast('이동 실패', false); }
+  }catch(e){ showToast('이동 실패',false); }
 }
 async function assetSet(item){
   const cur = Number(assets[assetLoc][item])||0;
@@ -799,7 +797,21 @@ function render() {
           <button onclick="window._assetAdj('${item}',1)" class="tap px-2.5 py-1.5 rounded-lg bg-emerald-50 text-[12px] font-black text-emerald-600">+</button>
           <button onclick="window._assetTransfer('${item}')" class="tap px-2 py-1.5 rounded-lg bg-blue-50 text-[10px] font-black text-blue-600">이동</button>
           <button onclick="window._assetAdj('${item}',10)" class="tap px-2 py-1.5 rounded-lg bg-gray-100 text-[10px] font-black text-gray-500">+10</button>
-        </div>`;}).join('')}
+        </div>${xferItem===item?`<div class="px-2 py-2 bg-blue-50">
+          <p class="text-[10px] font-black text-blue-700 mb-1.5">${item} 이동 · ${assetLoc} →</p>
+          <div class="grid grid-cols-2 gap-1 mb-2">${ALL_LOCS.filter(d=>d!==assetLoc).map(d=>`<button onclick="window._xferDest('${d}')" class="tap py-2 rounded-lg text-[11px] font-black ${xferDest===d?'bg-blue-600 text-white':'bg-white text-gray-500 border border-gray-200'}">${d}</button>`).join('')}</div>
+          <div class="flex items-center justify-center gap-1">
+            <button onclick="window._xferQty(-10)" class="tap px-3 py-2.5 rounded-lg bg-white border border-gray-200 text-[12px] font-black text-gray-500">-10</button>
+            <button onclick="window._xferQty(-1)" class="tap px-4 py-2.5 rounded-lg bg-red-100 text-[16px] font-black text-red-500">−</button>
+            <span class="w-20 text-center text-[20px] font-black text-gray-900">${xferQty}<span class="text-[10px] text-gray-400"> ${unit}</span></span>
+            <button onclick="window._xferQty(1)" class="tap px-4 py-2.5 rounded-lg bg-emerald-100 text-[16px] font-black text-emerald-600">+</button>
+            <button onclick="window._xferQty(10)" class="tap px-3 py-2.5 rounded-lg bg-white border border-gray-200 text-[12px] font-black text-gray-500">+10</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1 mt-2">
+            <button onclick="window._xferCancel()" class="tap py-2.5 rounded-lg bg-white border border-gray-200 text-[12px] font-black text-gray-500">취소</button>
+            <button onclick="window._xferConfirm()" class="tap py-2.5 rounded-lg bg-blue-600 text-[12px] font-black text-white">이동 확정</button>
+          </div>
+        </div>`:''}`;}).join('')}
       </div>
     </div>`).join('');
     content = locTab + groups + '<p class="px-3 pt-3 pb-10 text-[9px] text-gray-400">숫자를 누르면 직접 입력할 수 있어요.</p>';
@@ -1245,7 +1257,11 @@ function render() {
   window._assetLoc=v=>{ assetLoc=v; render(); };
   window._assetAdj=assetAdj;
   window._assetSet=assetSet;
-  window._assetTransfer=assetTransfer;
+  window._assetTransfer=assetTransferOpen;
+  window._xferDest=d=>{xferDest=d;render();};
+  window._xferQty=d=>{xferQty=Math.max(0,xferQty+d);render();};
+  window._xferCancel=()=>{xferItem=null;xferQty=0;render();};
+  window._xferConfirm=assetTransferConfirm;
   window._adjDir=v=>{ adjDir=v; render(); };
   window._adjFlavor=v=>{ adjFlavor=v; render(); };
   window._adjQty=d=>{ adjQty=Math.max(1,adjQty+d); render(); };
