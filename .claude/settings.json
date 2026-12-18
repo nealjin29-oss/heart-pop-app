@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(echo '{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}')",
+      "PowerShell(python \"C:\\\\Users\\\\kcd\\\\.claude\\\\hooks\\\\permission-reviewer.py\")"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\kcd\\.claude"
+    ]
+  }
+}

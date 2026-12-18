@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="ko" data-build="1797136782719">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>동결건조칩 카운터 v3</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+    body { overscroll-behavior: none; background: #f1f5f9; font-family: -apple-system, 'Malgun Gothic', sans-serif; }
+    .tap:active { opacity: .65; transform: scale(.93); }
+    .badge { line-height: 1; }
+  </style>
+</head>
+<body class="min-h-screen select-none">
+<div id="root" class="max-w-sm mx-auto"></div>
+
+<script type="module">
+// Auto-update: fetch fresh copy of this page and reload if a new build is deployed
+(async function autoUpdate() {
+  const myBuild = document.documentElement.dataset.build;
+  if (!myBuild || myBuild === 'dev') return;
+  try {
+    const res = await fetch(location.pathname + '?_=' + Date.now(), { cache: 'no-store' });
+    const text = await res.text();
+    const m = text.match(/data-build="(\d+)"/);
+    if (m && m[1] !== myBuild) { location.reload(true); }
+  } catch {}
+})();
+
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js';
+import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js';
+import { getFirestore, doc, collection, onSnapshot, setDoc, increment, serverTimestamp, arrayUnion } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+
+const FB = { apiKey:"AIzaSyAjjEtx4Rkf7yGRaymWf9_tmUzf-yQ16Qg", authDomain:"heart-pop.firebaseapp.com", projectId:"heart-pop", storageBucket:"heart-pop.firebasestorage.app", messagingSenderId:"711616458234", appId:"1:711616458234:web:bb3de45e0be2f6102c0843" };
+const APPID = 'heart-pop-app-prod';
+const DIRS = ['세종방향','포천방향'];
+const FL = ['과일믹스','대추','딸기','망고','무화과','바나나','복숭아','사과','야채믹스','파인애플','표고버섯'];
+const TAX = new Set(['대추','표고버섯']);
+const DIR_MAP = { sejong: '세종방향', pocheon: '포천방향' };
+const lockedDir = DIR_MAP[new URLSearchParams(location.search).get('dir')] || null;
+
+const app = initializeApp(FB);
+const auth = getAuth(app);
+const db   = getFirestore(app);
+
+// ── state ─────────────────────────────────────────
+const ALL_LOCS = ['창고','세종방향','포천방향'];
+let stocks  = { '창고': {}, '세종방향': {}, '포천방향': {} };  // from Firestore
+let counters= { '세종방향': Object.fromEntries(FL.map(f=>[f,0])), '포천방향': Object.fromEntries(FL.map(f=>[f,0])) };
+let dir     = lockedDir || '세종방향';
+let authOk  = false;
+let saving  = false;
+let toast   = null;
+let saveHistory = [];
+// 재고 이동 state
+let xferFrom = '창고';
+let xferTo   = lockedDir || '세종방향';
+let xferFlavor = FL[0];
+let xferAmount = '';
+let transferring = false;
+let xferOpen = false;
+// 누적 판매 순위
+let salesRanking = null;
+// 탭
+let tab = 'counting';
+// 전일 재고 / 오늘 입고 계산용
+let todaySalesRaw = {};    // { '세종방향_딸기': 5, ... } for today
+let todayMovements = null; // null=로딩중, []=없음, [{from,to,flavor,qty}]=데이터
+// 품목별 마진 데이터
+const MARGIN_DATA = [
+  { name: '딸기',    weight: 110, cost: 5550 },
+  { name: '야채믹스', weight: 170, cost: 4700 },
+  { name: '과일믹스', weight: 100, cost: 5100 },
+  { name: '표고버섯', weight: 120, cost: 4400 },
+  { name: '사과',    weight:  80, cost: 3750 },
+  { name: '무화과',  weight:  80, cost: 4000 },
+  { name: '복숭아',  weight:  80, cost: 5050 },
+  { name: '대추',    weight: 180, cost: 3050 },
+  { name: '망고',    weight:  80, cost: 4330 },
+  { name: '파인애플', weight:  90, cost: 4400 },
+  { name: '바나나',  weight: 130, cost: 2400 },
+];
+const SELL_PRICE = 13000;
+const FEE = 5200;
+const MARGIN_COST = Object.fromEntries(MARGIN_DATA.map(d=>[d.name,d.cost]));
+let marginUnlocked = false;
+let pinInput = '';
+let salesByDate = null;
+// 수동 조정 state
+let adjDir    = lockedDir || '세종방향';
+let adjFlavor = FL[0];
+let adjQty    = 1;
+let adjLoading = false;
+
+// ── 뻥튀기 매출 예측 (순수 계산) ─────────────────────
+// FORECAST-PURE-START
+const POP_PRICE = 5000;          // 20개입 1봉지
+const RICE_PER_BAG_G = 100;      // 낱개 5g × 20
+const MACHINE_SEC_PER_BAG = 160; // 낱개 8초 × 20
+const FC_START_MIN = 12 * 60;    // 시간대 분포 시작 12:00
+// 정오 판매 봉지 중앙값 · 정오 이후 판매 봉지 중앙값 · 12시대부터 시간대별 판매량
+const POP_PROFILE = {
+  '세종방향': { days: {
+    '금': { noon: 12,   pm: 19,    hours: [46, 37, 29, 28, 21, 4, 0] },
+    '토': { noon: 44,   pm: 68.5,  hours: [75, 98, 79, 74, 78, 33, 0] },
+    '일': { noon: 21,   pm: 58,    hours: [52, 63, 85, 71, 70, 41, 3] },
+  }},
+  '포천방향': { days: {
+    '금': { noon: 24,   pm: 67,    hours: [72, 74, 90, 136, 138, 38, 0] },
+    '토': { noon: 84,   pm: 154.5, hours: [166, 184, 196, 192, 216, 76, 0] },
+    '일': { noon: 39.5, pm: 141.5, hours: [130, 159, 175, 252, 214, 174, 0] },
+  }},
+};
+
+// 정오 매출 입력 검사 → { ok, won, bags } 또는 { ok:false, msg } / 빈칸이면 null
+function parseNoonWon(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === '') return null;
+  if (!/^(\d+|\d{1,3}(,\d{3})+)$/.test(s)) return { ok: false, msg: '숫자만 입력하세요. 쉼표는 천 단위로만 쓸 수 있습니다.' };
+  const digits = s.replace(/,/g, '');
+  if (digits.length > 12) return { ok: false, msg: '12자리까지 입력할 수 있습니다.' };
+  const won = Number(digits);
+  if (won % POP_PRICE !== 0) return { ok: false, msg: '뻥튀기 판매액은 5,000원 단위로 입력하세요.' };
+  return { ok: true, won, bags: won / POP_PRICE };
+}
+
+// 재고 입력 검사 → { ok, bags } 또는 { ok:false, msg } / 빈칸이면 null
+function parseStockBags(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === '') return null;
+  if (!/^\d{1,12}$/.test(s)) return { ok: false, msg: '재고는 0 이상의 정수(봉지)로 입력하세요.' };
+  return { ok: true, bags: Number(s) };
+}
+
+// 정오 이후 예상 판매 (봉지) = 평균(기준) 추정치 + 10%
+const FORECAST_UPLIFT = 1.1;
+function afternoonForecast(dirName, day, noonBags) {
+  const d = POP_PROFILE[dirName].days[day];
+  const base = Math.max(0, d.pm + 0.5 * (noonBags - d.noon));
+  return Math.round(base * FORECAST_UPLIFT);
+}
+
+// 매장 운영시간 (분). 마감이 판매 관측 종료보다 이르면 마감까지만 판매로 본다
+const OPERATING_HOURS = {
+  '금': { open: 9 * 60, close: 17 * 60 },
+  '토': { open: 8 * 60, close: 18 * 60 },
+  '일': { open: 9 * 60, close: 18 * 60 },
+};
+
+// 판매 종료 시각(분) = min(마지막 판매 관측 시간대의 끝, 운영 마감)
+function salesEndMin(dirName, day) {
+  const h = POP_PROFILE[dirName].days[day].hours;
+  let last = -1;
+  h.forEach((v, i) => { if (v > 0) last = i; });
+  const observedEnd = FC_START_MIN + (last + 1) * 60;
+  const close = OPERATING_HOURS[day]?.close ?? observedEnd;
+  return Math.min(observedEnd, close);
+}
+
+// 정오 이후 예상 판매 중 판매 종료(마감)까지 팔리는 봉지 수
+function bagsUntilClose(dirName, day, pmBags) {
+  return Math.round(demandSegments(dirName, day, pmBags, FC_START_MIN).remaining + 1e-9);
+}
+
+// t0(분)부터 판매 종료까지의 시간대 구간: 초 단위 시각 a~b, 구간 시작 누적수요 c0, 초당 판매 q
+function demandSegments(dirName, day, pmBags, t0Min) {
+  const h = POP_PROFILE[dirName].days[day].hours;
+  const W = h.reduce((s, v) => s + v, 0);
+  const endMin = salesEndMin(dirName, day);
+  const segs = [];
+  let c = 0;
+  for (let i = 0; i < h.length; i++) {
+    const hs = FC_START_MIN + i * 60, he = Math.min(hs + 60, endMin);
+    if (he <= t0Min || he <= hs) continue;
+    const a = Math.max(hs, t0Min) * 60, b = he * 60;
+    const q = W > 0 ? (pmBags * h[i] / W) / 3600 : 0;
+    segs.push({ a, b, c0: c, q });
+    c += q * (b - a);
+  }
+  return { segs, remaining: c, endSec: endMin * 60 };
+}
+
+// j번째 예상 판매 시각(초): 누적 수요가 j−0.5에 도달하는 시각
+function saleTimeSec(segs, j, endSec) {
+  const target = j - 0.5;
+  for (const s of segs) {
+    const cEnd = s.c0 + s.q * (s.b - s.a);
+    if (s.q > 0 && target <= cEnd + 1e-9) return s.a + Math.max(0, target - s.c0) / s.q;
+  }
+  return endSec;
+}
+
+// 한 시나리오의 생산·중단 계획
+// opts: { stockBags, t0Min, prepMin, secPerBag }
+function productionPlan(dirName, day, pmBags, opts) {
+  const { stockBags, t0Min, prepMin = 0, secPerBag = MACHINE_SEC_PER_BAG } = opts;
+  const endMin = salesEndMin(dirName, day);
+  const start = Math.max(FC_START_MIN, t0Min);
+  if (start >= endMin) return { status: 'ended', remainingBags: 0, extraBags: 0, riceG: 0, netSec: 0 };
+  const { segs, remaining, endSec } = demandSegments(dirName, day, pmBags, start);
+  const R = Math.round(remaining + 1e-9);
+  const extra = Math.max(0, R - stockBags);
+  const out = { remainingBags: R, extraBags: extra, riceG: extra * RICE_PER_BAG_G, netSec: extra * MACHINE_SEC_PER_BAG, startMin: start, endMin };
+  if (extra === 0) return { ...out, status: 'noNeed', idleMin: endMin - start };
+  // 다시 켤 수 있는 마지막 시각 = min_k (s_{S+k} − 준비 − k×p). 구간마다 선형이므로 양 끝만 검사
+  const S = stockBags, p = secPerBag, prep = prepMin * 60;
+  const val = j => saleTimeSec(segs, j, endSec) - prep - (j - S) * p;
+  let latest = Math.min(val(S + 1), val(S + extra));
+  for (const s of segs) {
+    if (s.q <= 0) continue;
+    const cEnd = s.c0 + s.q * (s.b - s.a);
+    const lo = Math.max(S + 1, Math.ceil(s.c0 + 0.5 - 1e-9));
+    const hi = Math.min(S + extra, Math.floor(cEnd + 0.5 + 1e-9));
+    if (lo <= hi) latest = Math.min(latest, val(lo), val(hi));
+  }
+  const startSec = start * 60;
+  if (latest < startSec) return { ...out, status: 'short', idleMin: 0 };
+  const idleMin = Math.floor((latest - startSec) / 60 + 1e-9);
+  return { ...out, status: idleMin === 0 ? 'now' : 'idle', idleMin, restartMin: start + idleMin };
+}
+// FORECAST-PURE-END
+
+const fmtHM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const parseHM = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '')); if (!m) return null; const h = +m[1], mi = +m[2]; return (h < 24 && mi < 60) ? h * 60 + mi : null; };
+const fmtDur = sec => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return [h ? `${h}시간` : '', m ? `${m}분` : '', s ? `${s}초` : ''].filter(Boolean).join(' ') || '0분'; };
+const kstNow = () => new Date(Date.now() + 9 * 3600 * 1000);
+const kstNowMin = () => { const d = kstNow(); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const KST_DAY = () => ['일','월','화','수','목','금','토'][kstNow().getUTCDay()];
+
+// 예측 탭 state (저장하지 않음)
+const _today = KST_DAY();
+let fcDay = ['금','토','일'].includes(_today) ? _today : null;
+let fcKey = null;              // 방향|요일 — 바뀌면 입력을 비운다
+let fcNoon = '', fcStock = '', fcTime = '12:00', fcTimeManual = false;
+let fcSetOpen = false;
+let fcPrep = '', fcSecPerBag = '';  // 운영 설정 (이 기기에만 기억)
+try { fcPrep = localStorage.getItem('fcPrep') || ''; fcSecPerBag = localStorage.getItem('fcSecPerBag') || ''; } catch {}
+
+// ── firebase ─────────────────────────────────────
+const refs = {
+  '창고': doc(db,'artifacts',APPID,'public','data','chipInventory','창고'),
+  '세종방향': doc(db,'artifacts',APPID,'public','data','chipInventory','세종방향'),
+  '포천방향': doc(db,'artifacts',APPID,'public','data','chipInventory','포천방향')
+};
+
+// 데이터 갱신용 렌더: 매출 예측 탭은 Firestore 데이터를 쓰지 않으므로 입력 중 포커스가 끊기지 않게 건너뜀
+const dataRender = () => { if (tab !== 'forecast') render(); };
+ALL_LOCS.forEach(d => onSnapshot(refs[d], snap => { stocks[d] = snap.exists() ? snap.data() : {}; dataRender(); }));
+onAuthStateChanged(auth, u => { authOk=!!u; dataRender(); });
+signInAnonymously(auth).catch(()=>{});
+
+// chipSalesLog 전체 구독 → 누적 판매 순위 계산 + 오늘 판매 데이터 추출
+onSnapshot(
+  collection(db,'artifacts',APPID,'public','data','chipSalesLog'),
+  snap => {
+    const kstToday = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+    const totals = Object.fromEntries(FL.map(f=>[f,0]));
+    let businessDays = 0;
+    const byDate = [];
+    todaySalesRaw = {};
+    snap.forEach(d => {
+      const data = d.data();
+      if (d.id === kstToday) todaySalesRaw = data;
+      let dayAny = false, dayProfit = 0;
+      FL.forEach(f => {
+        const v = (Number(data[`세종방향_${f}`])||0) + (Number(data[`포천방향_${f}`])||0);
+        totals[f] += v;
+        if (v > 0) dayAny = true;
+        dayProfit += v * (SELL_PRICE - (MARGIN_COST[f]||0) - FEE);
+      });
+      if (dayAny) { businessDays++; byDate.push({ date: d.id, profit: dayProfit }); }
+    });
+    byDate.sort((a,b) => b.date.localeCompare(a.date));
+    salesByDate = byDate;
+    salesRanking = FL
+      .map(f => ({ f, total: totals[f], avg: businessDays>0 ? Math.round(totals[f]/businessDays*10)/10 : 0 }))
+      .sort((a,b) => b.total - a.total);
+    dataRender();
+  }
+);
+
+// 오늘 chipMovementLog 구독 → 오늘 입고/이동 데이터
+(function subscribeMovementLog() {
+  const kstToday = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+  onSnapshot(
+    doc(db,'artifacts',APPID,'public','data','chipMovementLog',kstToday),
+    snap => {
+      todayMovements = snap.exists() ? (snap.data().entries || []) : [];
+      dataRender();
+    }
+  );
+})();
+
+// ── helpers ───────────────────────────────────────
+const c   = () => counters[dir];
+const tot = () => FL.reduce((s,f)=>s+(c()[f]||0),0);
+const tax = () => FL.filter(f=>TAX.has(f)).reduce((s,f)=>s+(c()[f]||0),0);
+const combined = f => ALL_LOCS.reduce((s,d)=>s+(Number(stocks[d][f])||0),0);
+
+function showToast(msg, ok=true) { toast={msg,ok}; render(); setTimeout(()=>{toast=null;render();},2600); }
+
+async function save() {
+  if (!authOk||saving) return;
+  const items = FL.filter(f=>c()[f]>0);
+  if (!items.length) { showToast('판매된 항목 없음', false); return; }
+  saving=true; render();
+  try {
+    const sold = Object.fromEntries(items.map(f=>[f, c()[f]]));
+    // 재고 차감
+    const upd = Object.fromEntries(items.map(f=>[f, increment(-sold[f])]));
+    await setDoc(refs[dir], upd, { merge:true });
+    // 일자별 판매 이력 기록 (KST 기준)
+    const kstDate = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+    const logData = { updatedAt: serverTimestamp() };
+    items.forEach(f => { logData[`${dir}_${f}`] = increment(sold[f]); });
+    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',kstDate), logData, { merge:true });
+    const s = items.map(f=>`${f}${sold[f]}`).join(' · ');
+    counters[dir] = Object.fromEntries(FL.map(f=>[f,0]));
+    const kstTime = new Date(Date.now() + 9*3600*1000).toISOString().slice(11,19);
+    saveHistory.unshift({ id: Date.now(), time: kstTime, dir, date: kstDate, sold: {...sold}, text: s });
+    showToast(`[${dir}] 저장!`, true);
+  } catch(e) { showToast('오류: '+e.message, false); }
+  finally { saving=false; render(); }
+}
+function inc(f){ c()[f]=(c()[f]||0)+1; render(); }
+function dec(f){ c()[f]=Math.max(0,(c()[f]||0)-1); render(); }
+function setDir(d){ dir=d; render(); }
+
+// 품목 하나 되돌리기
+async function revertItem(histId, flavor) {
+  const h = saveHistory.find(x=>x.id===histId);
+  if (!h || !h.sold[flavor]) return;
+  const qty = h.sold[flavor];
+  try {
+    await setDoc(refs[h.dir], { [flavor]: increment(+qty) }, { merge: true });
+    const logUpd = {}; logUpd[`${h.dir}_${flavor}`] = increment(-qty);
+    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',h.date), logUpd, { merge: true });
+    delete h.sold[flavor];
+    h.text = Object.entries(h.sold).filter(([,v])=>v>0).map(([f,v])=>`${f}${v}`).join(' · ');
+    if (!h.text) saveHistory = saveHistory.filter(x=>x.id!==histId);
+    showToast(`${flavor} ${qty}개 원복`, true);
+  } catch(e) { showToast('오류: '+e.message, false); }
+}
+
+// 저장 전체 되돌리기
+async function revertAll(histId) {
+  const h = saveHistory.find(x=>x.id===histId);
+  if (!h) return;
+  const items = Object.entries(h.sold).filter(([,v])=>v>0);
+  if (!items.length) return;
+  try {
+    const invUpd = Object.fromEntries(items.map(([f,v])=>[f, increment(+v)]));
+    await setDoc(refs[h.dir], invUpd, { merge: true });
+    const logUpd = { updatedAt: serverTimestamp() };
+    items.forEach(([f,v])=>{ logUpd[`${h.dir}_${f}`] = increment(-v); });
+    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',h.date), logUpd, { merge: true });
+    saveHistory = saveHistory.filter(x=>x.id!==histId);
+    showToast(`[${h.dir}] 전체 원복 완료`, true);
+  } catch(e) { showToast('오류: '+e.message, false); }
+}
+
+async function transfer() {
+  if (!authOk||transferring) return;
+  const qty = parseInt(xferAmount);
+  if (!qty || qty <= 0) { showToast('수량을 입력하세요', false); return; }
+  if (xferFrom === xferTo) { showToast('출발지와 도착지가 같습니다', false); return; }
+  const avail = Number(stocks[xferFrom][xferFlavor]) || 0;
+  if (qty > avail) { showToast(`재고 부족 (${xferFrom} ${xferFlavor}: ${avail}개)`, false); return; }
+  transferring = true; render();
+  try {
+    await setDoc(refs[xferFrom], { [xferFlavor]: increment(-qty) }, { merge: true });
+    await setDoc(refs[xferTo],   { [xferFlavor]: increment(+qty) }, { merge: true });
+    // 이동 기록
+    const kstDate = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+    const kstTs = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,19).replace('T',' ');
+    await setDoc(doc(db,'artifacts',APPID,'public','data','chipMovementLog',kstDate),
+      { entries: arrayUnion({ ts: kstTs, from: xferFrom, to: xferTo, flavor: xferFlavor, qty }) },
+      { merge: true }
+    );
+    xferAmount = '';
+    xferOpen = false;
+    showToast(`[${xferFrom}→${xferTo}] ${xferFlavor} ${qty}개 이동 완료`, true);
+  } catch(e) { showToast('오류: '+e.message, false); }
+  finally { transferring = false; render(); }
+}
+
+// 수동 판매 취소 (재고 복원 + 오늘 판매로그 차감)
+async function manualAdj() {
+  if (!authOk || adjLoading || adjQty < 1) return;
+  adjLoading = true; render();
+  try {
+    const kstToday = new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+    await setDoc(refs[adjDir], { [adjFlavor]: increment(+adjQty) }, { merge: true });
+    const logUpd = {}; logUpd[`${adjDir}_${adjFlavor}`] = increment(-adjQty);
+    await setDoc(doc(db,'artifacts',APPID,'public','data','chipSalesLog',kstToday), logUpd, { merge: true });
+    showToast(`✅ ${adjDir} ${adjFlavor} ${adjQty}개 원복 완료`, true);
+    adjQty = 1;
+  } catch(e) { showToast('오류: '+e.message, false); }
+  finally { adjLoading = false; render(); }
+}
+
+// ── 매출 예측 탭 ──────────────────────────────────
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[ch]));
+const FC_DIR_LABEL = { '세종방향': '세종방향(하행)', '포천방향': '포천방향(상행)' };
+const fcUsesEntryTime = () => fcDay === KST_DAY() && kstNowMin() >= FC_START_MIN;
+const fcDefaultTime = () => fcUsesEntryTime() ? fmtHM(kstNowMin()) : '12:00';
+
+// 방향·요일이 바뀌면 입력과 결과를 비운다
+function fcSync() {
+  const key = `${dir}|${fcDay}`;
+  if (fcKey === key) return;
+  fcKey = key; fcNoon = ''; fcStock = ''; fcTimeManual = false; fcTime = fcDefaultTime();
+}
+
+function fcNoonMsgHtml() {
+  const n = parseNoonWon(fcNoon);
+  if (!n) return '';
+  if (!n.ok) return `<p class="text-[10px] font-bold text-red-500">${n.msg}</p>`;
+  return `<p class="text-[10px] font-bold text-gray-600">= 뻥튀기 <b class="text-gray-900">${n.bags.toLocaleString()}봉지</b> 판매 (20개입 5,000원)</p>`;
+}
+
+function fcStockMsgHtml() {
+  const s = parseStockBags(fcStock);
+  if (s && !s.ok) return `<p class="text-[10px] font-bold text-red-500">${s.msg}</p>`;
+  return fcUsesEntryTime()
+    ? `<p class="text-[9px] text-gray-400">오늘 정오 이후라 재고를 입력한 시각을 기준으로 씁니다. 시각은 고칠 수 있고, 재고를 다시 입력하기 전까지 그대로 둡니다.</p>`
+    : `<p class="text-[9px] text-gray-400">정오 전이거나 다른 요일을 비교하는 중입니다. <b>12:00에 남아 있을 재고</b>를 예상해서 입력하세요.</p>`;
+}
+
+function fcStopText(p) {
+  if (p.status === 'idle')   return `<span class="font-black text-gray-900">${fmtHM(p.startMin)}~${fmtHM(p.restartMin)}</span><br><span class="text-gray-500">${p.idleMin}분</span>`;
+  if (p.status === 'now')    return `<span class="font-black text-amber-600">0분</span><br><span class="text-gray-500">바로 가동</span>`;
+  if (p.status === 'short')  return `<span class="font-black text-red-600">0분</span><br><span class="text-red-500">예상 부족 가능</span>`;
+  if (p.status === 'noNeed') return `<span class="font-black text-emerald-600">가동 불필요</span><br><span class="text-gray-500">${Math.floor(p.idleMin/60)}시간 ${p.idleMin%60}분</span>`;
+  return `<span class="text-gray-400">판매 시간대 종료</span>`;
+}
+
+function fcRecommendHtml(p) {
+  const box = (cls, title, sub) => `
+    <div class="rounded-xl border-2 ${cls} px-3 py-2.5">
+      <p class="text-[8px] font-black tracking-widest opacity-70 mb-0.5">권장 기계 중단 · 예측 기준</p>
+      <p class="text-[20px] font-black leading-tight">${title}</p>
+      <p class="text-[10px] font-bold mt-0.5">${sub}</p>
+    </div>`;
+  if (p.status === 'idle')   return box('bg-gray-900 border-gray-900 text-white', `${fmtHM(p.startMin)} ~ ${fmtHM(p.restartMin)}`, `${p.idleMin}분 쉴 수 있음 · ${fmtHM(p.restartMin)}에 다시 켜기`);
+  if (p.status === 'now')    return box('bg-amber-50 border-amber-400 text-amber-800', '바로 가동', '쉴 수 있는 시간 0분 · 지금 켜면 예상 수요를 맞출 수 있음');
+  if (p.status === 'short')  return box('bg-red-50 border-red-400 text-red-700', '바로 가동 · 예상 부족 가능', '쉴 수 있는 시간 0분 · 지금 켜도 일부 시간대에 재고가 모자랄 수 있음');
+  if (p.status === 'noNeed') return box('bg-emerald-50 border-emerald-400 text-emerald-800', `${fmtHM(p.endMin)}까지 가동 불필요`, `예상 판매 종료까지 ${Math.floor(p.idleMin/60)}시간 ${p.idleMin%60}분 · 포장 재고로 판매 가능`);
+  return box('bg-gray-50 border-gray-300 text-gray-600', '예상 판매 시간대 종료', '남은 생산량 0봉지');
+}
+
+function fcOutHtml() {
+  if (!fcDay) return `<p class="text-[10px] text-gray-400 text-center py-4">요일을 선택하세요.</p>`;
+  const n = parseNoonWon(fcNoon);
+  if (!n) return `<p class="text-[10px] text-gray-400 text-center py-4">정오 뻥튀기 매출을 입력하면 예측이 표시됩니다.</p>`;
+  if (!n.ok) return '';
+  const pm = afternoonForecast(dir, fcDay, n.bags);
+  const endMin = salesEndMin(dir, fcDay);
+  const won = v => `${v.toLocaleString()}원`;
+  const row = (label, v) => `<tr class="border-b border-gray-100 last:border-0"><th class="text-left px-2 py-2 font-bold text-gray-500 leading-tight">${label}</th><td class="px-2 py-2 text-right whitespace-nowrap">${v}</td></tr>`;
+  const head = `<thead><tr class="bg-gray-50 border-b border-gray-200">
+      <th class="text-left px-2 py-2 font-black text-gray-400 w-[45%]"></th>
+      <th class="text-right px-2 py-2 font-black text-gray-900">예측</th></tr></thead>`;
+  const closeRow = row('뻥튀기 마감 매출', `<b class="text-indigo-700">${won(n.won + bagsUntilClose(dir, fcDay, pm) * POP_PRICE)}</b>`);
+
+  const s = parseStockBags(fcStock);
+  const t0Raw = parseHM(fcTime);
+  let notice = '', planRows = '', recommend = '';
+  if (!s) notice = '판매 가능 재고를 입력하면 추가 생산과 기계 중단 시간을 계산합니다.';
+  else if (!s.ok) notice = '재고 입력을 확인하세요.';
+  else if (t0Raw == null) notice = '재고 기준 시각을 확인하세요.';
+  else {
+    const t0 = Math.max(FC_START_MIN, t0Raw);
+    const prepMin = Math.max(0, Number(fcPrep) || 0);
+    const spb = Number(fcSecPerBag) > 0 ? Number(fcSecPerBag) : MACHINE_SEC_PER_BAG;
+    const p = productionPlan(dir, fcDay, pm, { stockBags: s.bags, t0Min: t0, prepMin, secPerBag: spb });
+    recommend = fcRecommendHtml(p);
+    planRows =
+      row(`${fmtHM(t0)} 이후<br>예상 판매`, `${p.remainingBags.toLocaleString()}봉지`) +
+      row('추가 생산', `<b>${p.extraBags.toLocaleString()}봉지</b>`) +
+      row('필요한 쌀', p.riceG ? `${(p.riceG/1000).toFixed(1)}kg<br><span class="text-[9px] text-gray-400">5kg×${Math.ceil(p.riceG/5000)}회</span>` : '0kg') +
+      row('기계 순가동', fmtDur(p.netSec).replace(/ (\d+초)$/, '<br>$1')) +
+      row('기계를 쉴 수<br>있는 시간', fcStopText(p));
+    const notes = [];
+    if (t0Raw < FC_START_MIN) notes.push('12:00 이전 시각은 12:00으로 계산했습니다.');
+    if (!prepMin) notes.push('<b>예열·포장 여유 미반영</b> (재가동 준비시간 0분). 아래 운영 설정에서 넣을 수 있습니다.');
+    else notes.push(`재가동 준비시간 ${prepMin}분을 반영했습니다.`);
+    if (spb !== MACHINE_SEC_PER_BAG) notes.push(`중단 계획에는 실측 ${spb}초/봉지를 적용했습니다. 기계 순가동은 이론값 160초 기준입니다.`);
+    notes.push('이미 돌고 있는 5kg 배치를 중간에 끄라는 뜻은 아닙니다. 기계를 꺼 둔 상태이거나 작업을 멈출 수 있을 때 적용하세요.');
+    notice = notes.join('<br>');
+  }
+
+  return `
+    <div class="space-y-2">
+      ${recommend}
+      <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="text-[10px] w-full">${head}<tbody>${closeRow}${planRows}</tbody></table>
+        </div>
+      </div>
+      ${notice ? `<p class="text-[9px] text-gray-500 leading-relaxed px-1">${notice}</p>` : ''}
+      <div class="text-[9px] text-gray-400 leading-relaxed px-1 space-y-0.5">
+        <p>· 판매 종료 ${fmtHM(endMin)}까지 계산했습니다 (${fcDay}요일 운영 ${fmtHM(OPERATING_HOURS[fcDay].open)}~${fmtHM(OPERATING_HOURS[fcDay].close)}). 마감 이후 시간대의 과거 판매는 반영하지 않습니다.</p>
+        <p>· 예측은 과거 판매 기준 정오 이후 예상 판매량(중앙 추정치)에 10%를 더한 값입니다. 실제 판매를 보장하지 않습니다.</p>
+        <p>· 기계 순가동은 1봉지 160초(낱개 8초×20) 기준이며 예열·포장·실패분은 포함하지 않습니다.</p>
+      </div>
+    </div>`;
+}
+
+// 입력 중에는 결과 영역만 갱신 (입력칸 포커스 유지)
+function fcRefresh() {
+  const set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+  set('fc-noon-msg', fcNoonMsgHtml());
+  set('fc-stock-msg', fcStockMsgHtml());
+  set('fc-out', fcOutHtml());
+  const t = document.getElementById('fc-time');
+  if (t && document.activeElement !== t) t.value = fcTime;
+}
+
+function forecastTabHtml() {
+  fcSync();
+  const inputCls = 'w-full h-11 px-3 bg-gray-50 rounded-xl border border-gray-200 text-[15px] font-black text-gray-900 outline-none focus:border-gray-900';
+  // 입력칸 아래 증감 버튼 줄: [−큰 단위][−작은 단위][+작은 단위][+큰 단위][지움]
+  const stepBtns = (fn, steps) => `
+    <div class="grid grid-cols-5 gap-1">
+      ${steps.map(([d,label])=>`<button type="button" onclick="window.${fn}(${d})" ${fcDay?'':'disabled'}
+        class="tap h-9 rounded-lg border text-[12px] font-black ${fcDay?(d>0?'bg-gray-900 border-gray-900 text-white':'bg-white border-gray-200 text-gray-700'):'bg-gray-100 border-gray-100 text-gray-300'}">${label}</button>`).join('')}
+      <button type="button" onclick="window.${fn}(null)" ${fcDay?'':'disabled'}
+        class="tap h-9 rounded-lg border text-[11px] font-black bg-gray-100 border-gray-200 ${fcDay?'text-gray-500':'text-gray-300'}">지움</button>
+    </div>`;
+  const dirHtml = lockedDir
+    ? `<div class="flex items-center gap-2 px-3 py-2 bg-gray-900 rounded-xl">
+         <span class="text-[10px] font-black text-white">${FC_DIR_LABEL[lockedDir]}</span>
+         <span class="text-[9px] text-gray-400">고정됨</span></div>`
+    : `<div class="grid grid-cols-2 gap-1 bg-gray-200 rounded-xl p-0.5">
+         ${DIRS.map(d=>`<button onclick="window._fcDir('${d}')"
+           class="tap py-2 rounded-[10px] text-[11px] font-black ${dir===d?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${FC_DIR_LABEL[d]}</button>`).join('')}
+       </div>`;
+  const dayHtml = `
+    <div class="grid grid-cols-3 gap-1 bg-gray-200 rounded-xl p-0.5">
+      ${['금','토','일'].map(d=>`<button onclick="window._fcDay('${d}')"
+        class="tap py-2 rounded-[10px] text-[12px] font-black ${fcDay===d?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${d}요일</button>`).join('')}
+    </div>
+    ${!fcDay
+      ? `<p class="text-[9px] text-gray-400 px-1">오늘은 ${KST_DAY()}요일입니다. 예측할 요일을 선택하세요.</p>`
+      : `<p class="text-[9px] text-gray-500 px-1">${fcDay}요일 운영 <b>${fmtHM(OPERATING_HOURS[fcDay].open)}~${fmtHM(OPERATING_HOURS[fcDay].close)}</b> · 판매 종료 ${fmtHM(salesEndMin(dir, fcDay))} 기준으로 계산</p>`}`;
+  const settingsHtml = `
+    <div>
+      <button onclick="window._fcSetToggle()" class="tap w-full flex items-center justify-between px-3 py-2 rounded-xl border bg-white text-gray-500 border-gray-200 text-[10px] font-black">
+        <span>운영 설정 (이 기기에만 저장)</span><span>${fcSetOpen?'▲':'▼'}</span>
+      </button>
+      ${fcSetOpen?`
+      <div class="mt-1.5 bg-white border border-gray-200 rounded-xl p-3 grid grid-cols-2 gap-2">
+        <label class="space-y-1">
+          <span class="block text-[9px] font-black text-gray-500">재가동 준비시간 (분)</span>
+          <input type="text" inputmode="numeric" maxlength="3" value="${esc(fcPrep)}" placeholder="0" oninput="window._fcPrep(this.value)" class="${inputCls}" />
+        </label>
+        <label class="space-y-1">
+          <span class="block text-[9px] font-black text-gray-500">실측 생산 (초/봉지)</span>
+          <input type="text" inputmode="numeric" maxlength="4" value="${esc(fcSecPerBag)}" placeholder="160" oninput="window._fcSpb(this.value)" class="${inputCls}" />
+        </label>
+        <p class="col-span-2 text-[9px] text-gray-400">비워 두면 준비 0분, 이론값 160초로 계산합니다. 실측값은 기계 중단 계획에만 적용됩니다.</p>
+      </div>`:''}
+    </div>`;
+
+  return `
+  <div class="px-2 pt-2 pb-10 space-y-2">
+    ${dirHtml}
+    ${dayHtml}
+    <div class="bg-white rounded-xl border border-gray-200 p-3 space-y-3">
+      <div class="space-y-1">
+        <label class="block space-y-1">
+          <span class="block text-[10px] font-black text-gray-700">정오 뻥튀기 매출 (원)</span>
+          <span class="block text-[9px] text-gray-400">11시 59분까지 판매한 뻥튀기 매출을 입력하세요.</span>
+          <input id="fc-noon" type="text" inputmode="numeric" maxlength="15" autocomplete="off" value="${esc(fcNoon)}" placeholder="예: 300,000"
+            oninput="window._fcNoon(this.value)" class="${inputCls}" ${fcDay?'':'disabled'} />
+        </label>
+        ${stepBtns('_fcNoonAdd', [[-10000,'−1만'],[-1000,'−1천'],[1000,'+1천'],[10000,'+1만']])}
+        <div id="fc-noon-msg">${fcNoonMsgHtml()}</div>
+      </div>
+      <div class="grid grid-cols-[1fr_auto] gap-2 items-end">
+        <label class="block space-y-1 min-w-0">
+          <span class="block text-[10px] font-black text-gray-700">판매 가능 재고 (봉지)</span>
+          <span class="block text-[9px] text-gray-400">포장된 20개입 완제품만 (쌀·낱개 제외)</span>
+          <input id="fc-stock" type="text" inputmode="numeric" maxlength="12" autocomplete="off" value="${esc(fcStock)}" placeholder="빈칸 = 매출만"
+            oninput="window._fcStock(this.value)" class="${inputCls}" ${fcDay?'':'disabled'} />
+        </label>
+        <label class="block space-y-1">
+          <span class="block text-[10px] font-black text-gray-700">재고 기준 시각</span>
+          <input id="fc-time" type="time" value="${esc(fcTime)}" onchange="window._fcTime(this.value)" oninput="window._fcTime(this.value)"
+            class="h-11 px-2 bg-gray-50 rounded-xl border border-gray-200 text-[14px] font-black text-gray-900 outline-none" ${fcDay?'':'disabled'} />
+        </label>
+      </div>
+      ${stepBtns('_fcStockAdd', [[-10,'−10'],[-1,'−1'],[1,'+1'],[10,'+10']])}
+      <div id="fc-stock-msg">${fcStockMsgHtml()}</div>
+    </div>
+    <div id="fc-out">${fcOutHtml()}</div>
+    ${settingsHtml}
+  </div>`;
+}
+
+// ── render ────────────────────────────────────────
+function render() {
+  const T=tot(), TX=tax(), TF=T-TX, co=c(), st=stocks[dir];
+
+  // ── 탭 바 ──
+  const tabBar = `
+  <div class="sticky top-0 z-30 bg-white border-b border-gray-200 px-2 py-1.5">
+    <div class="grid grid-cols-6 gap-0.5 bg-gray-100 rounded-xl p-0.5">
+      ${[['counting','카운팅'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측']].map(([k,label])=>`
+        <button onclick="window._tab('${k}')"
+          class="tap py-1.5 rounded-[9px] text-[10px] font-black whitespace-nowrap transition-all
+            ${tab===k?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${label}</button>
+      `).join('')}
+    </div>
+  </div>`;
+
+  let content = '';
+
+  // ── 카운팅 탭 ──
+  if (tab === 'counting') {
+    const compactStock = `
+    <div class="px-2 pt-2">
+      <div class="grid grid-cols-2 gap-1">
+        ${DIRS.map(d=>{
+          const ds=stocks[d];
+          const tf=FL.filter(f=>!TAX.has(f)).reduce((s,f)=>s+(Number(ds[f])||0),0);
+          const tx=FL.filter(f=> TAX.has(f)).reduce((s,f)=>s+(Number(ds[f])||0),0);
+          const isAct=d===dir;
+          return`<div class="rounded-xl border px-3 py-2 ${isAct?'bg-slate-50 border-slate-300':'bg-white border-gray-100'}">
+            <p class="text-[8px] font-black tracking-widest mb-1 ${isAct?'text-slate-600':'text-gray-300'}">${d}</p>
+            <div class="flex gap-3">
+              <div class="flex items-center gap-1">
+                <span class="text-[7px] font-black text-gray-400">면세</span>
+                <span class="text-[15px] font-black text-gray-800">${tf}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <span class="text-[7px] font-black text-blue-400">과세</span>
+                <span class="text-[15px] font-black text-blue-700">${tx}</span>
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+
+    const dirTab = lockedDir
+      ? `<div class="px-2 pt-2">
+          <div class="flex items-center gap-2 px-3 py-2 bg-gray-900 rounded-xl">
+            <span class="text-[10px] font-black text-white">${lockedDir}</span>
+            <span class="text-[9px] text-gray-400">고정됨</span>
+          </div></div>`
+      : `<div class="px-2 pt-2">
+          <div class="grid grid-cols-2 gap-1 bg-gray-200 rounded-xl p-0.5">
+            ${DIRS.map(d=>`<button onclick="window._dir('${d}')"
+              class="tap py-2 rounded-[10px] text-[11px] font-black transition-all
+                ${dir===d?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${d}</button>`).join('')}
+          </div></div>`;
+
+    const gridFlavors = salesRanking ? salesRanking.map(r=>r.f) : FL;
+    const gridHtml = `
+    <div class="px-2 pt-2 pb-28">
+      <p class="text-[8px] font-black text-gray-400 mb-1.5 tracking-widest">${dir} 카운팅</p>
+      <div class="grid grid-cols-3 gap-1">
+        ${gridFlavors.map(f=>{
+          const v=co[f]||0,isTx=TAX.has(f),on=v>0;
+          const rem=(Number(st[f])||0)-v;
+          return`<div class="flex rounded-lg border-2 overflow-hidden
+            ${on?(isTx?'bg-blue-50 border-blue-400':'bg-emerald-50 border-emerald-400'):'bg-white border-gray-200'}">
+            ${on?`<button onclick="event.stopPropagation();window._dec('${f}')"
+              class="tap shrink-0 w-7 flex items-center justify-center border-r border-gray-200 text-gray-400 text-[13px] font-bold self-stretch">−</button>`:''}
+            <div class="tap flex items-center justify-between flex-1 px-2 py-1.5 cursor-pointer" onclick="window._inc('${f}')">
+              <span class="text-[8px] font-bold text-gray-700 leading-tight">${f}</span>
+              <div class="flex flex-col items-end ml-1">
+                <span class="text-sm font-black leading-none ${on?(isTx?'text-blue-700':'text-emerald-700'):'text-gray-300'}">${v||'0'}</span>
+                ${on?`<span class="text-[7px] font-bold leading-none mt-0.5 ${rem<0?'text-red-500':'text-gray-500'}">잔${rem}</span>`:''}
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+
+    content = compactStock + dirTab + gridHtml;
+
+  // ── 재고 탭 ──
+  } else if (tab === 'stock') {
+    const inv3 = `
+    <div class="px-2 pt-2 space-y-1.5">
+      <div class="bg-white rounded-xl border border-gray-200 px-2 py-1.5">
+        <p class="text-[8px] font-black text-gray-400 mb-1 tracking-widest">종합 재고</p>
+        <div class="overflow-x-auto"><div class="flex gap-1" style="width:max-content">
+          ${FL.map(f=>{const s=combined(f);return`<div class="flex flex-col items-center w-[46px] px-1 py-1 rounded-lg ${s<=0?'bg-red-50':'bg-gray-50'}">
+            <span class="text-[8px] font-semibold text-gray-500 text-center leading-tight">${f}</span>
+            <span class="text-sm font-black ${s<=0?'text-red-500':'text-gray-900'}">${s}</span>
+          </div>`;}).join('')}
+        </div></div>
+      </div>
+      ${ALL_LOCS.map(d=>{
+        const ds=stocks[d],isWh=(d==='창고'),isAct=(d===dir);
+        const tf=isWh?null:FL.filter(f=>!TAX.has(f)).reduce((s,f)=>s+(Number(ds[f])||0),0);
+        const tx=isWh?null:FL.filter(f=> TAX.has(f)).reduce((s,f)=>s+(Number(ds[f])||0),0);
+        return`<div class="rounded-xl border px-2 py-1.5 ${isWh?'bg-amber-50 border-amber-200':isAct?'bg-slate-50 border-slate-300':'bg-white border-gray-100'}">
+          <p class="text-[8px] font-black mb-1 tracking-widest ${isWh?'text-amber-600':isAct?'text-slate-600':'text-gray-300'}">${d}</p>
+          <div class="overflow-x-auto"><div class="flex gap-1 items-stretch" style="width:max-content">
+            ${!isWh?`<div class="flex flex-col justify-center gap-0.5 px-1.5 py-1 rounded-lg bg-gray-100 mr-0.5 shrink-0">
+              <div class="flex items-center gap-1"><span class="text-[7px] font-black text-gray-400">면세</span><span class="text-[12px] font-black text-gray-700">${tf}</span></div>
+              <div class="flex items-center gap-1"><span class="text-[7px] font-black text-blue-400">과세</span><span class="text-[12px] font-black text-blue-600">${tx}</span></div>
+            </div><div class="w-px bg-gray-200 shrink-0 mx-0.5"></div>`:''}
+            ${FL.map(f=>{const s=Number(ds[f])||0;return`<div class="flex flex-col items-center w-[46px] px-1 py-1 rounded-lg ${s<=0?'bg-red-50':'bg-gray-50'}">
+              <span class="text-[8px] font-semibold text-gray-500 text-center leading-tight">${f}</span>
+              <span class="text-[12px] font-black ${s<=0?'text-red-400':'text-gray-700'}">${s}</span>
+            </div>`;}).join('')}
+          </div></div>
+        </div>`;
+      }).join('')}
+    </div>`;
+
+    const xfer = `
+    <div class="px-2 pt-2 pb-8">
+      <button onclick="window._xferToggle()"
+        class="tap w-full flex items-center justify-between px-3 py-2 rounded-xl border
+          ${xferOpen?'bg-gray-900 text-white border-gray-900':'bg-white text-gray-600 border-gray-200'}
+          text-[10px] font-black">
+        <span>재고 이동</span><span>${xferOpen?'▲':'▼'}</span>
+      </button>
+      ${xferOpen?`
+      <div class="mt-1.5 bg-white border border-gray-200 rounded-xl p-3 space-y-2.5">
+        <div class="flex items-center gap-1.5">
+          <div class="flex-1 space-y-0.5">
+            <p class="text-[8px] font-black text-gray-400 pl-0.5">출발</p>
+            <select onchange="window._xferFrom(this.value)"
+              class="w-full p-2 bg-gray-50 rounded-lg border border-gray-200 text-[11px] font-bold text-gray-800 outline-none">
+              ${ALL_LOCS.map(d=>`<option value="${d}" ${xferFrom===d?'selected':''}>${d}</option>`).join('')}
+            </select>
+          </div>
+          <span class="text-gray-400 text-sm mt-4">→</span>
+          <div class="flex-1 space-y-0.5">
+            <p class="text-[8px] font-black text-emerald-500 pl-0.5">도착</p>
+            <select onchange="window._xferTo(this.value)"
+              class="w-full p-2 bg-emerald-50 rounded-lg border border-emerald-200 text-[11px] font-bold text-emerald-800 outline-none">
+              ${ALL_LOCS.map(d=>`<option value="${d}" ${xferTo===d?'selected':''}>${d}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <select onchange="window._xferFlavor(this.value)"
+          class="w-full p-2 bg-gray-50 rounded-lg border border-gray-200 text-[11px] font-semibold text-gray-800 outline-none">
+          ${FL.map(f=>`<option value="${f}" ${xferFlavor===f?'selected':''}>${f} (재고: ${Number(stocks[xferFrom][f])||0}개)</option>`).join('')}
+        </select>
+        <div class="flex gap-2 items-center">
+          <button onclick="window._xferDec()"
+            class="tap w-11 h-11 rounded-xl bg-gray-100 border border-gray-200 text-gray-700 text-xl font-black flex items-center justify-center shrink-0">−</button>
+          <input type="number" inputMode="numeric" value="${xferAmount}"
+            oninput="window._xferAmt(this.value)" placeholder="0"
+            class="flex-1 h-11 p-2 bg-gray-50 rounded-xl border border-gray-200 text-[15px] font-black text-center text-gray-800 outline-none" />
+          <button onclick="window._xferInc()"
+            class="tap w-11 h-11 rounded-xl bg-gray-900 text-white text-xl font-black flex items-center justify-center shrink-0">+</button>
+          <button onclick="window._transfer()" ${transferring?'disabled':''}
+            class="tap px-4 h-11 rounded-xl text-[11px] font-black shrink-0
+              ${transferring?'bg-gray-200 text-gray-400':'bg-emerald-700 text-white'}">${transferring?'…':'이동'}</button>
+        </div>
+      </div>`:''}
+    </div>`;
+
+    // 전일 재고 / 오늘 입고 계산
+    const DIRS_SELL = ['세종방향','포천방향'];
+    // 오늘 이동 집계
+    const mvIn  = {}; // mvIn[d][f]  = 오늘 d로 들어온 수량
+    const mvOut = {}; // mvOut[d][f] = 오늘 d에서 나간 수량
+    DIRS_SELL.forEach(d => { mvIn[d]={}; mvOut[d]={}; });
+    if (Array.isArray(todayMovements)) {
+      todayMovements.forEach(e => {
+        if (DIRS_SELL.includes(e.to))   mvIn[e.to][e.flavor]   = (mvIn[e.to][e.flavor]||0)   + e.qty;
+        if (DIRS_SELL.includes(e.from)) mvOut[e.from][e.flavor] = (mvOut[e.from][e.flavor]||0) + e.qty;
+      });
+    }
+    // 전일 재고 = 현재재고 + 오늘판매 - 오늘유입 + 오늘유출 (방향별)
+    const yest = {};
+    DIRS_SELL.forEach(d => {
+      yest[d] = { tf: 0, tx: 0 };
+      FL.forEach(f => {
+        const cur = Number(stocks[d][f])||0;
+        const sold = Number(todaySalesRaw[`${d}_${f}`])||0;
+        const inflow = mvIn[d][f]||0;
+        const outflow = mvOut[d][f]||0;
+        const v = cur + sold - inflow + outflow;
+        if (TAX.has(f)) yest[d].tx += v; else yest[d].tf += v;
+      });
+    });
+    // 오늘 입고 = (창고→판매처) - (판매처→창고) 순 합산
+    let inbTF=0, inbTX=0;
+    if (Array.isArray(todayMovements)) {
+      todayMovements.forEach(e => {
+        const isIn  = e.from==='창고' && e.to===dir;
+        const isOut = e.from===dir && e.to==='창고';
+        if (isIn)  { if (TAX.has(e.flavor)) inbTX += e.qty; else inbTF += e.qty; }
+        if (isOut) { if (TAX.has(e.flavor)) inbTX -= e.qty; else inbTF -= e.qty; }
+      });
+    }
+    const inbTotal = inbTF + inbTX;
+    const isMovLoading = todayMovements === null;
+
+    const dayStatsHtml = `
+    <div class="px-2 pt-2 space-y-1.5">
+      <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
+        <p class="text-[8px] font-black text-gray-400 mb-1.5 tracking-widest">전일 재고</p>
+        <div class="flex gap-2">
+          ${DIRS_SELL.map(d=>`
+          <div class="flex-1 bg-gray-50 rounded-lg px-2 py-1.5">
+            <p class="text-[8px] font-black text-gray-400 mb-1">${d==='세종방향'?'세종↑':'포천↓'}</p>
+            <div class="flex gap-2">
+              <div class="flex items-center gap-1"><span class="text-[8px] font-black text-gray-400">면세</span><span class="text-[15px] font-black text-gray-800">${yest[d].tf}</span></div>
+              <div class="flex items-center gap-1"><span class="text-[8px] font-black text-blue-400">과세</span><span class="text-[15px] font-black text-blue-700">${yest[d].tx}</span></div>
+            </div>
+          </div>`).join('')}
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
+        <p class="text-[8px] font-black text-emerald-500 mb-1 tracking-widest">오늘 입고 (창고→판매처)</p>
+        ${isMovLoading ? `<p class="text-[10px] text-gray-300">로딩중…</p>` : inbTotal===0
+          ? `<p class="text-[10px] text-gray-300">입고 없음</p>`
+          : `<div class="flex gap-3">
+              <div class="flex items-center gap-1"><span class="text-[8px] font-black text-gray-400">면세</span><span class="text-[16px] font-black text-gray-800">${inbTF}</span></div>
+              <div class="flex items-center gap-1"><span class="text-[8px] font-black text-blue-400">과세</span><span class="text-[16px] font-black text-blue-700">${inbTX}</span></div>
+            </div>`
+        }
+      </div>
+    </div>`;
+
+    content = dayStatsHtml + inv3 + xfer;
+
+  // ── 순위 탭 ──
+  } else if (tab === 'ranking') {
+    content = `
+    <div class="px-2 pt-3 pb-8">
+      <p class="text-[8px] font-black text-gray-400 mb-2 tracking-widest">누적 판매 순위</p>
+      ${salesRanking===null
+        ? `<p class="text-[10px] text-gray-400 text-center py-3">불러오는 중…</p>`
+        : salesRanking.every(r=>r.total===0)
+          ? `<p class="text-[10px] text-gray-400 text-center py-3">판매 기록 없음</p>`
+          : `<div class="space-y-0.5">
+              ${salesRanking.map((r,i)=>`
+                <div class="flex items-center gap-2 py-1.5 border-b border-gray-100 last:border-0">
+                  <span class="w-4 text-right text-[10px] font-black shrink-0
+                    ${i===0?'text-yellow-500':i===1?'text-gray-400':i===2?'text-amber-600':'text-gray-300'}">${i+1}</span>
+                  <span class="flex-1 text-[11px] font-semibold text-gray-800">${r.f}</span>
+                  <span class="text-[13px] font-black text-gray-900 w-10 text-right shrink-0">${r.total}개</span>
+                  <span class="text-[9px] text-gray-400 w-20 text-right shrink-0">일평균 ${r.avg}개</span>
+                </div>`).join('')}
+            </div>`
+      }
+    </div>`;
+
+  // ── 판매기록 탭 ──
+  } else if (tab === 'sales') {
+    // 오늘 품목별 판매 요약 (todaySalesRaw에서 현재 dir 기준)
+    const todaySold = FL.map(f=>({ f, qty: Number(todaySalesRaw[`${dir}_${f}`])||0 })).filter(x=>x.qty>0);
+    const todaySummaryHtml = `
+    <div class="px-2 pt-2">
+      <div class="bg-white rounded-xl border border-gray-200 px-3 py-2.5">
+        <p class="text-[8px] font-black text-gray-400 mb-2 tracking-widest">오늘 품목별 판매 (${dir})</p>
+        ${todaySold.length===0
+          ? `<p class="text-[10px] text-gray-300 text-center py-2">판매 기록 없음</p>`
+          : `<div class="grid grid-cols-3 gap-1.5">
+              ${todaySold.map(({f,qty})=>{
+                const isTx=TAX.has(f);
+                return`<div class="flex items-center justify-between rounded-lg px-2.5 py-1.5 ${isTx?'bg-blue-50':'bg-gray-50'}">
+                  <span class="text-[9px] font-semibold ${isTx?'text-blue-700':'text-gray-700'} leading-tight">${f}</span>
+                  <span class="text-[14px] font-black ${isTx?'text-blue-700':'text-gray-900'} ml-1">${qty}</span>
+                </div>`;
+              }).join('')}
+            </div>
+            <p class="text-right text-[9px] font-bold text-gray-500 mt-2">합계 ${todaySold.reduce((s,x)=>s+x.qty,0)}개</p>`
+        }
+      </div>
+    </div>`;
+
+    // 시간대별 기록 (in-memory saveHistory, 모든 방향)
+    const histRows = saveHistory.length>0
+      ? saveHistory.map(h=>{
+          const soldItems=Object.entries(h.sold||{}).filter(([,v])=>v>0);
+          return`<div class="bg-white border border-gray-200 rounded-xl overflow-hidden">
+            <div class="flex items-center gap-2 px-2.5 py-1.5 border-b border-gray-100">
+              <span class="text-[9px] text-gray-400 font-mono shrink-0">${h.time}</span>
+              <span class="text-[9px] font-black px-1.5 py-0.5 rounded-full ${h.dir==='세종방향'?'bg-emerald-100 text-emerald-700':'bg-purple-100 text-purple-700'}">${h.dir==='세종방향'?'세종↑':'포천↓'}</span>
+              <span class="text-[9px] text-gray-600 flex-1 leading-snug truncate">${h.text||'−'}</span>
+              <button onclick="window._revertAll(${h.id})"
+                class="tap shrink-0 text-[9px] font-black text-red-500 bg-red-50 border border-red-200 rounded px-1.5 py-0.5 leading-none">전체취소</button>
+              <button onclick="window._delHist(${h.id})" class="tap shrink-0 text-gray-300 text-[13px] font-bold leading-none">✕</button>
+            </div>
+            ${soldItems.length>0?`<div class="flex flex-wrap gap-1 px-2.5 py-1.5">
+              ${soldItems.map(([f,v])=>`<button onclick="window._revertItem(${h.id},'${f}')"
+                class="tap flex items-center gap-1 text-[9px] font-bold bg-gray-50 border border-gray-200 rounded-full px-2 py-0.5 text-gray-700 active:bg-red-50 active:border-red-300 active:text-red-700">
+                ↩ ${f} ${v}개</button>`).join('')}
+            </div>`:''}
+          </div>`;
+        }).join('')
+      : `<p class="text-[10px] text-gray-300 text-center py-4">기록 없음 (새로고침 시 초기화)</p>`;
+
+    // 수동 조정 UI
+    const adjHtml = `
+    <div class="px-2 pt-2">
+      <div class="bg-orange-50 border border-orange-200 rounded-xl px-3 py-3 space-y-2.5">
+        <p class="text-[9px] font-black text-orange-500 tracking-widest">수동 원복 (오늘 카운팅 취소)</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          ${['세종방향','포천방향'].map(d=>`
+          <button onclick="window._adjDir('${d}')"
+            class="tap py-2 rounded-lg text-[11px] font-black border-2 transition-all
+              ${adjDir===d?'bg-orange-500 text-white border-orange-500':'bg-white text-gray-500 border-gray-200'}">
+            ${d==='세종방향'?'세종방향 ↑':'포천방향 ↓'}
+          </button>`).join('')}
+        </div>
+        <div class="grid grid-cols-3 gap-1">
+          ${FL.map(f=>`
+          <button onclick="window._adjFlavor('${f}')"
+            class="tap py-1.5 rounded-lg text-[10px] font-bold border-2 transition-all
+              ${adjFlavor===f?'bg-orange-500 text-white border-orange-500':'bg-white text-gray-500 border-gray-200'}">
+            ${f}
+          </button>`).join('')}
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-[10px] font-bold text-gray-500 shrink-0">취소 수량</span>
+          <button onclick="window._adjQty(-1)" class="tap w-8 h-8 rounded-lg bg-white border border-gray-200 text-gray-700 font-black text-base flex items-center justify-center">−</button>
+          <span class="flex-1 text-center text-[18px] font-black text-gray-900">${adjQty}</span>
+          <button onclick="window._adjQty(+1)" class="tap w-8 h-8 rounded-lg bg-white border border-gray-200 text-gray-700 font-black text-base flex items-center justify-center">+</button>
+        </div>
+        <button onclick="window._manualAdj()" ${adjLoading?'disabled':''
+          } class="tap w-full py-3 rounded-xl font-black text-sm transition-all
+            ${adjLoading?'bg-gray-200 text-gray-400':'bg-orange-500 text-white active:scale-95'}">
+          ${adjLoading?'처리 중…':`↩ ${adjDir} ${adjFlavor} ${adjQty}개 원복`}
+        </button>
+      </div>
+    </div>`;
+
+    content = todaySummaryHtml + adjHtml + `
+    <div class="px-2 pt-2 pb-28 space-y-1.5">
+      <p class="text-[8px] font-black text-gray-400 tracking-widest">시간대별 기록 (새로고침 전까지 취소 가능)</p>
+      ${histRows}
+    </div>`;
+
+  // ── 마진 탭 ──
+  } else if (tab === 'margin') {
+    if (!marginUnlocked) {
+      const isError = pinInput === 'error';
+      const pinLen = isError ? 4 : pinInput.length;
+      const dots = `<div class="flex gap-4 justify-center mb-6">
+        ${[0,1,2,3].map(i=>`<div class="w-3 h-3 rounded-full transition-all ${isError?'bg-red-400':pinLen>i?'bg-gray-900':'bg-gray-200'}"></div>`).join('')}
+      </div>`;
+      content = `
+      <div class="flex flex-col items-center px-4 pt-10 pb-8">
+        <p class="text-[10px] font-black text-gray-400 tracking-widest mb-3">비밀번호 입력</p>
+        ${dots}
+        <p class="text-[10px] text-red-500 font-bold mb-4 h-4">${isError?'비밀번호가 틀렸습니다':''}</p>
+        <div class="space-y-2 w-full max-w-[220px]">
+          ${[[1,2,3],[4,5,6],[7,8,9]].map(row=>`
+          <div class="grid grid-cols-3 gap-2">
+            ${row.map(n=>`<button onclick="window._pinDigit('${n}')"
+              class="tap h-14 rounded-2xl bg-white border border-gray-200 text-[18px] font-black text-gray-900 shadow-sm">${n}</button>`).join('')}
+          </div>`).join('')}
+          <div class="grid grid-cols-3 gap-2">
+            <div></div>
+            <button onclick="window._pinDigit('0')"
+              class="tap h-14 rounded-2xl bg-white border border-gray-200 text-[18px] font-black text-gray-900 shadow-sm">0</button>
+            <button onclick="window._pinBack()"
+              class="tap h-14 rounded-2xl bg-gray-100 border border-gray-200 text-[15px] font-black text-gray-500">⌫</button>
+          </div>
+        </div>
+      </div>`;
+    } else {
+      const sorted = salesRanking
+        ? salesRanking.map(r=>MARGIN_DATA.find(d=>d.name===r.f)).filter(Boolean)
+        : [...MARGIN_DATA].sort((a,b)=>(SELL_PRICE-b.cost-FEE)-(SELL_PRICE-a.cost-FEE));
+      let totalPurchaseCost=0, expectedRevenue=0, actualRevenue=0, totalProfit=0, unsoldValue=0;
+      if (salesRanking) {
+        salesRanking.forEach(r=>{
+          const cost=MARGIN_COST[r.f]||0;
+          const rem=combined(r.f);
+          totalPurchaseCost += (r.total+rem)*cost;
+          expectedRevenue += (r.total+rem)*SELL_PRICE;
+          actualRevenue += r.total*SELL_PRICE;
+          totalProfit += r.total*(SELL_PRICE-cost-FEE);
+          unsoldValue += rem*cost;
+        });
+      }
+
+      const profitRate = actualRevenue>0 ? (totalProfit/actualRevenue*100).toFixed(1) : '0.0';
+      // 퇴출 후보: 마진율 낮음 + 판매율 낮음 → 점수 높을수록 퇴출 대상
+      const itemEval = MARGIN_DATA.map(item=>{
+        const m = SELL_PRICE-item.cost-FEE;
+        const marginRate = m/SELL_PRICE;
+        const soldData = salesRanking ? salesRanking.find(r=>r.f===item.name) : null;
+        const sold = soldData ? soldData.total : 0;
+        const rem = combined(item.name);
+        const total = sold+rem;
+        const salesRate = total>0 ? sold/total : 0;
+        return { name:item.name, marginRate, salesRate };
+      });
+      const mRanked=[...itemEval].sort((a,b)=>a.marginRate-b.marginRate);
+      const sRanked=[...itemEval].sort((a,b)=>a.salesRate-b.salesRate);
+      const mRank=Object.fromEntries(mRanked.map((x,i)=>[x.name,i+1]));
+      const sRank=Object.fromEntries(sRanked.map((x,i)=>[x.name,i+1]));
+      const exitCandidates=new Set(
+        [...itemEval].sort((a,b)=>(mRank[b.name]+sRank[b.name])-(mRank[a.name]+sRank[a.name]))
+          .slice(0,3).map(x=>x.name)
+      );
+
+      content = `
+      <div class="px-2 pt-3 pb-8 space-y-3">
+        <div class="bg-white rounded-xl border border-gray-200 p-3 space-y-0">
+          <p class="text-[8px] font-black text-gray-400 tracking-widest mb-2">재무 요약</p>
+          <div class="flex justify-between items-center py-1.5 border-b border-gray-100">
+            <span class="text-[10px] text-gray-500">총 구입 비용</span>
+            <span class="text-[13px] font-black text-gray-900">${totalPurchaseCost.toLocaleString()}원</span>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-gray-100">
+            <span class="text-[10px] text-gray-500">기대 매출 (전량 판매시)</span>
+            <span class="text-[13px] font-black text-gray-700">${expectedRevenue.toLocaleString()}원</span>
+          </div>
+          <div class="flex justify-between items-center py-1.5 border-b border-gray-100">
+            <span class="text-[10px] text-gray-500">실시간 판매 총 매출</span>
+            <span class="text-[13px] font-black text-indigo-600">${actualRevenue.toLocaleString()}원</span>
+          </div>
+          <div class="py-1.5 border-b border-gray-100">
+            <div class="flex justify-between items-center">
+              <span class="text-[10px] text-gray-500">판매 영업이익</span>
+              <div class="text-right">
+                <span class="text-[13px] font-black ${totalProfit>=0?'text-emerald-600':'text-red-500'}">${totalProfit.toLocaleString()}원</span>
+                <span class="text-[9px] font-bold ${totalProfit>=0?'text-emerald-500':'text-red-400'} ml-1">(${profitRate}%)</span>
+              </div>
+            </div>
+            ${salesByDate&&salesByDate.length>0?`
+            <div class="mt-2 space-y-0.5 max-h-36 overflow-y-auto">
+              ${salesByDate.map(d=>`
+                <div class="flex justify-between items-center py-0.5">
+                  <span class="text-[9px] text-gray-400 font-mono">${d.date}</span>
+                  <span class="text-[10px] font-black text-emerald-600">${d.profit.toLocaleString()}원</span>
+                </div>`).join('')}
+            </div>`:''}
+          </div>
+          <div class="flex justify-between items-center py-1.5">
+            <span class="text-[10px] text-gray-500">미판매 재고 가치</span>
+            <span class="text-[13px] font-black text-blue-600">${unsoldValue.toLocaleString()}원</span>
+          </div>
+        </div>
+        <p class="text-[8px] font-black text-gray-400 tracking-widest">품목별 마진 분석</p>
+        <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
+          <div class="overflow-x-auto">
+          <table class="text-[10px]" style="min-width:420px;width:100%">
+            <thead>
+              <tr class="bg-gray-50 border-b border-gray-200">
+                <th class="text-left px-2.5 py-2 font-black text-gray-500">품목</th>
+                <th class="text-right px-2 py-2 font-black text-gray-500">공급가</th>
+                <th class="text-right px-2 py-2 font-black text-gray-500">마진금액</th>
+                <th class="text-right px-2 py-2 font-black text-gray-500">마진율</th>
+                <th class="text-right px-2.5 py-2 font-black text-gray-500">실현마진</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map((item,i)=>{
+                const m=SELL_PRICE-item.cost-FEE;
+                const r=(m/SELL_PRICE*100).toFixed(1);
+                const soldData=salesRanking?salesRanking.find(x=>x.f===item.name):null;
+                const soldQty=soldData?soldData.total:0;
+                const realizedMargin=soldQty*m;
+                const isExit=exitCandidates.has(item.name);
+                return`<tr class="border-b border-gray-100 last:border-0 ${isExit?'bg-red-50':i===0?'bg-yellow-50':''}">
+                  <td class="px-2.5 py-2 font-semibold text-gray-800 whitespace-nowrap">
+                    ${isExit?'<span class="inline-block text-[8px] font-black text-red-500 bg-red-100 rounded px-1 mr-1 leading-4">퇴출</span>':''}${item.name}<span class="text-[8px] text-gray-400 ml-0.5">${item.weight}g</span>
+                  </td>
+                  <td class="px-2 py-2 text-right text-gray-500 whitespace-nowrap">${item.cost.toLocaleString()}</td>
+                  <td class="px-2 py-2 text-right font-black whitespace-nowrap ${m>=4000?'text-emerald-600':m>=3000?'text-gray-700':'text-gray-500'}">${m.toLocaleString()}</td>
+                  <td class="px-2 py-2 text-right font-black whitespace-nowrap ${Number(r)>=35?'text-emerald-600':Number(r)>=25?'text-gray-700':'text-gray-500'}">${r}%</td>
+                  <td class="px-2.5 py-2 text-right font-black whitespace-nowrap ${realizedMargin>0?'text-emerald-600':'text-gray-300'}">${realizedMargin.toLocaleString()}</td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+          </div>
+          <div class="px-3 py-2 bg-gray-50 border-t border-gray-200 text-[9px] text-gray-400">
+            판매가 ${SELL_PRICE.toLocaleString()}원 · 휴게소수수료 ${FEE.toLocaleString()}원
+          </div>
+        </div>
+      </div>`;
+    }
+
+  // ── 매출 예측 탭 ──
+  } else if (tab === 'forecast') {
+    content = forecastTabHtml();
+  }
+
+  document.getElementById('root').innerHTML = `
+    ${tabBar}
+    ${content}
+    ${T>0&&tab==='counting'?`
+    <div class="fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-gray-200 shadow-lg px-2 py-1.5 flex items-center gap-2">
+      <div class="flex gap-1.5 text-[10px] font-black">
+        <span class="px-2 py-1 bg-gray-900 text-white rounded-md">합 ${T}</span>
+        <span class="px-2 py-1 bg-gray-100 text-gray-700 rounded-md">면 ${TF}</span>
+        <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded-md">과 ${TX}</span>
+      </div>
+      <button onclick="window._save()" ${saving?'disabled':''}
+        class="tap flex-1 py-1.5 rounded-lg text-[10px] font-black
+          ${saving?'bg-gray-200 text-gray-400':'bg-gray-900 text-white'}">
+        ${saving?'저장중…':`[${dir}] 저장 ${T}개`}
+      </button>
+    </div>`:''}
+    ${toast?`<div class="fixed top-12 left-1/2 -translate-x-1/2 z-50 px-3 py-2 rounded-xl shadow-xl text-[11px] font-bold text-white max-w-[80vw] text-center
+      ${toast.ok?'bg-gray-900':'bg-red-600'}">${toast.msg}</div>`:''}
+  `;
+
+  window._inc=inc; window._dec=dec; window._save=save; window._dir=setDir;
+  window._delHist=id=>{ saveHistory=saveHistory.filter(h=>h.id!==id); render(); };
+  window._revertItem=async(id,f)=>{ await revertItem(id,f); render(); };
+  window._revertAll=async(id)=>{ await revertAll(id); render(); };
+  window._xferToggle=()=>{ xferOpen=!xferOpen; render(); };
+  window._xferFrom=v=>{ xferFrom=v; render(); };
+  window._xferTo=v=>{ xferTo=v; render(); };
+  window._xferFlavor=v=>{ xferFlavor=v; render(); };
+  window._xferAmt=v=>{ xferAmount=v; };
+  window._xferInc=()=>{ xferAmount=String((parseInt(xferAmount)||0)+1); render(); };
+  window._xferDec=()=>{ xferAmount=String(Math.max(0,(parseInt(xferAmount)||0)-1)); render(); };
+  window._transfer=transfer;
+  window._tab=v=>{ tab=v; render(); };
+  window._adjDir=v=>{ adjDir=v; render(); };
+  window._adjFlavor=v=>{ adjFlavor=v; render(); };
+  window._adjQty=d=>{ adjQty=Math.max(1,adjQty+d); render(); };
+  window._manualAdj=manualAdj;
+  window._pinDigit=v=>{
+    if (pinInput==='error') pinInput='';
+    if (pinInput.length>=4) return;
+    pinInput+=v;
+    if (pinInput.length===4) {
+      if (pinInput==='0329') { marginUnlocked=true; pinInput=''; }
+      else { pinInput='error'; setTimeout(()=>{ pinInput=''; render(); },1000); }
+    }
+    render();
+  };
+  window._pinBack=()=>{ pinInput=(pinInput==='error')?'':pinInput.slice(0,-1); render(); };
+  // 매출 예측
+  window._fcDir=d=>{ setDir(d); };
+  window._fcDay=d=>{ fcDay=d; render(); };
+  window._fcNoon=v=>{ fcNoon=v; fcRefresh(); };
+  window._fcStock=v=>{
+    fcStock=v;
+    if (v.trim()==='') fcTimeManual=false;
+    if (!fcTimeManual) fcTime=fcDefaultTime();   // 재고를 다시 입력할 때 기준 시각을 잡는다
+    fcRefresh();
+  };
+  // 증감 버튼: 지금 칸의 숫자에 더하고 입력칸에도 바로 반영 (null = 지움)
+  const setInput = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  window._fcNoonAdd=d=>{
+    let v = '';
+    if (d !== null) {
+      const cur = Number(String(fcNoon).replace(/\D/g,'')) || 0;
+      const n = Math.min(999999999999, Math.max(0, cur + d));
+      v = n.toLocaleString('ko-KR');
+    }
+    setInput('fc-noon', v); window._fcNoon(v);
+  };
+  window._fcStockAdd=d=>{
+    let v = '';
+    if (d !== null) {
+      const curStr = String(fcStock).replace(/\D/g,'');
+      if (curStr === '' && d < 0) return;          // 빈칸에서 빼기는 무시
+      v = String(Math.min(999999999999, Math.max(0, (Number(curStr) || 0) + d)));
+    }
+    setInput('fc-stock', v); window._fcStock(v);
+  };
+  window._fcTime=v=>{ if (parseHM(v)==null) return; fcTime=v; fcTimeManual=true; fcRefresh(); };
+  window._fcPrep=v=>{ fcPrep=v.replace(/\D/g,''); try{localStorage.setItem('fcPrep',fcPrep);}catch{} fcRefresh(); };
+  window._fcSpb=v=>{ fcSecPerBag=v.replace(/\D/g,''); try{localStorage.setItem('fcSecPerBag',fcSecPerBag);}catch{} fcRefresh(); };
+  window._fcSetToggle=()=>{ fcSetOpen=!fcSetOpen; render(); };
+}
+render();
+</script>
+</body>
+</html>
