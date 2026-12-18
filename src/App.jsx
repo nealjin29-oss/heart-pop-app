@@ -29,6 +29,12 @@ const storage = getStorage(app);
 
 const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'heart-pop-app-prod';
 const appId = rawAppId.replace(/\//g, '_');
+const kstDateStr = () => new Date(Date.now() + 9*3600*1000).toISOString().slice(0,10);
+const logAsset = async (loc, item, delta, reason, ref='') => {
+  try { await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'assetLog'),
+    { ts: serverTimestamp(), date: kstDateStr(), loc, item, delta, reason, ref }); } catch(e) {}
+};
+
 
 
 // =====================================================================
@@ -1094,6 +1100,8 @@ export default function App() {
       if (assetDir && popBags > 0) {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
           { '비닐': increment(-popBags), '빵끈': increment(-popBags) }, { merge: true });
+        await logAsset(assetDir, '비닐', -popBags, '마감보고 차감', docId);
+        await logAsset(assetDir, '빵끈', -popBags, '마감보고 차감', docId);
       }
       setShowSubmitModal(true);
       const cashPct = total > 0 ? ((cashVal / total) * 100).toFixed(1) : '0.0';
@@ -1198,6 +1206,8 @@ export default function App() {
         if (assetDir && rep.popBags > 0) {
           await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
             { '비닐': increment(rep.popBags), '빵끈': increment(rep.popBags) }, { merge: true });
+          await logAsset(assetDir, '비닐', rep.popBags, '보고서 삭제 복원', id);
+          await logAsset(assetDir, '빵끈', rep.popBags, '보고서 삭제 복원', id);
         }
       }
       await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', col, id));
@@ -1263,6 +1273,8 @@ export default function App() {
       if (assetDir && diff !== 0) {
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
           { '비닐': increment(-diff), '빵끈': increment(-diff) }, { merge: true });
+        await logAsset(assetDir, '비닐', -diff, '보고서 수정 보정', id);
+        await logAsset(assetDir, '빵끈', -diff, '보고서 수정 보정', id);
       }
       setEditReportId(null);
       setEditData(null);

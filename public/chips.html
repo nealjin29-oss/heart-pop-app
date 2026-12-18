@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" data-build="1797562220671">
+<html lang="ko" data-build="1797578209926">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -43,7 +43,7 @@
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js';
-import { getFirestore, doc, collection, onSnapshot, setDoc, writeBatch, increment, serverTimestamp, arrayUnion } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
+import { getFirestore, doc, collection, onSnapshot, setDoc, addDoc, query, orderBy, limit, writeBatch, increment, serverTimestamp, arrayUnion } from 'https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js';
 
 const FB = { apiKey:"AIzaSyAjjEtx4Rkf7yGRaymWf9_tmUzf-yQ16Qg", authDomain:"heart-pop.firebaseapp.com", projectId:"heart-pop", storageBucket:"heart-pop.firebasestorage.app", messagingSenderId:"711616458234", appId:"1:711616458234:web:bb3de45e0be2f6102c0843" };
 const APPID = 'heart-pop-app-prod';
@@ -266,11 +266,16 @@ const ASSET_GROUPS = [
   { name:'뻥튀기', items:[['뻥쌀','kg'],['비닐','ea'],['빵끈','ea']] },
 ];
 let assets = { '창고':{}, '세종방향':{}, '포천방향':{} };
+let assetLogs = [];
+async function logAsset(loc, item, delta, reason, ref=''){
+  try{ await addDoc(collection(db,'artifacts',APPID,'public','data','assetLog'),
+    { ts: serverTimestamp(), date: new Date(Date.now()+9*3600*1000).toISOString().slice(0,10), loc, item, delta, reason, ref }); }catch(e){}
+}
 let assetLoc = lockedDir || '세종방향';
 async function assetAdj(item, delta){
   const cur = Number(assets[assetLoc][item])||0;
   if (cur + delta < 0) { showToast('재고가 부족해요', false); return; }
-  try { await setDoc(assetRefs[assetLoc], { [item]: increment(delta) }, { merge:true }); }
+  try { await setDoc(assetRefs[assetLoc], { [item]: increment(delta) }, { merge:true }); await logAsset(assetLoc, item, delta, '수동 조정'); }
   catch(e){ showToast('저장 실패', false); }
 }
 let xferItem=null, xferDest=null, xferQty=0;
@@ -288,6 +293,8 @@ async function assetTransferConfirm(){
     batch.set(assetRefs[from],{[item]:increment(-n)},{merge:true});
     batch.set(assetRefs[dest],{[item]:increment(n)},{merge:true});
     await batch.commit();
+    await logAsset(from, item, -n, '이동', dest);
+    await logAsset(dest, item, n, '이동', from);
     xferItem=null; xferQty=0;
     showToast(item+' '+n+' '+from+' → '+dest+' 이동됨');
   }catch(e){ showToast('이동 실패',false); }
@@ -299,7 +306,10 @@ function assetSetOpen(item){
 }
 async function assetSetConfirm(){
   const item=setItem; if(!item) return;
-  try{ await setDoc(assetRefs[assetLoc],{[item]:Math.round(setQty*10)/10},{merge:true}); setItem=null; showToast(item+' 저장됨'); }
+  const oldV=Number(assets[assetLoc][item])||0, newV=Math.round(setQty*10)/10;
+  try{ await setDoc(assetRefs[assetLoc],{[item]:newV},{merge:true});
+    if (newV!==oldV) await logAsset(assetLoc, item, Math.round((newV-oldV)*10)/10, '직접 입력');
+    setItem=null; showToast(item+' 저장됨'); }
   catch(e){ showToast('저장 실패',false); }
 }
 
@@ -319,6 +329,8 @@ const refs = {
 const dataRender = () => { if (tab !== 'forecast') render(); };
 ALL_LOCS.forEach(d => onSnapshot(refs[d], snap => { stocks[d] = snap.exists() ? snap.data() : {}; dataRender(); }));
 ALL_LOCS.forEach(d => onSnapshot(assetRefs[d], snap => { assets[d] = snap.exists() ? snap.data() : {}; dataRender(); }));
+onSnapshot(query(collection(db,'artifacts',APPID,'public','data','assetLog'), orderBy('ts','desc'), limit(30)),
+  snap => { assetLogs = snap.docs.map(d=>d.data()); dataRender(); }, ()=>{});
 onAuthStateChanged(auth, u => { authOk=!!u; dataRender(); });
 signInAnonymously(auth).catch(()=>{});
 
@@ -825,7 +837,17 @@ function render() {
         </div>`:''}`;}).join('')}
       </div>
     </div>`).join('');
-    content = locTab + groups + '<p class="px-3 pt-3 pb-10 text-[9px] text-gray-400">숫자를 누르면 직접 입력할 수 있어요.</p>';
+    const logHtml = `<div class="px-2 pt-3 pb-10">
+      <p class="text-[10px] font-black text-gray-500 mb-1.5 tracking-widest">최근 자산 변동</p>
+      <div class="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
+      ${assetLogs.length ? assetLogs.map(l=>`<div class="flex items-center gap-2 px-2 py-1.5 text-[10px]">
+        <span class="text-gray-400 shrink-0">${(l.date||'').slice(5)}</span>
+        <span class="font-bold text-gray-700">${l.loc||''} ${l.item||''}</span>
+        <span class="font-black ${Number(l.delta)<0?'text-red-500':'text-emerald-600'}">${Number(l.delta)>0?'+':''}${l.delta}</span>
+        <span class="text-gray-400 ml-auto">${l.reason||''}</span>
+      </div>`).join('') : '<p class="px-2 py-3 text-[10px] text-gray-400">아직 기록이 없어요.</p>'}
+      </div></div>`;
+    content = locTab + groups + '<p class="px-3 pt-3 text-[9px] text-gray-400">숫자를 누르면 직접 입력할 수 있어요.</p>' + logHtml;
 
   // ── 재고 탭 ──
   } else if (tab === 'stock') {
