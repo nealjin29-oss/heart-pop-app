@@ -124,7 +124,7 @@ ${report.phone ? `<tr>${s('연락처')}${d(report.phone)}</tr>` : ''}
 <tr>${s('근무장소')}${d(`${siteName}${report.location ? ' (' + report.location + ')' : ''}`)}</tr>
 <tr>${s('업무내용')}${d(EMPLOYER_INFO.jobDesc)}</tr>
 <tr>${s('근무시간')}${d(`${report.workStart||'—'} ~ ${report.workEnd||'—'}${wc?'<br><small style="color:#555">총 '+fmtH(wc.totalHours)+'시간 · 휴게 '+Math.round(wc.breakHours*60)+'분(무급) · 유급 '+fmtH(wc.paidHours)+'시간</small>':''}`)}</tr>
-<tr>${s('임금')}${d(`시급 ${rate.toLocaleString()}원${wc?`<br><table style="width:100%;border-collapse:collapse;margin:6px 0;font-size:11.5px"><tr><td style="padding:3px 4px;color:#555">일급</td><td style="padding:3px 4px;text-align:right;font-weight:700">${wc.dailyPay.toLocaleString()}원</td></tr>${!report.isTemp?`<tr><td style="padding:3px 4px;color:#c0392b">국민연금 4.75%<small> *</small></td><td style="padding:3px 4px;text-align:right;color:#c0392b">-${pension.toLocaleString()}원</td></tr><tr><td style="padding:3px 4px;color:#c0392b">건강보험 4.067%<small> *</small></td><td style="padding:3px 4px;text-align:right;color:#c0392b">-${health.toLocaleString()}원</td></tr><tr style="border-top:1px solid #ccc"><td style="padding:4px 4px;font-weight:700">실지급 예상액<small> *</small></td><td style="padding:4px 4px;text-align:right;font-weight:700;color:#1a6cbf">${netPay.toLocaleString()}원</td></tr>`:''}</table>${!report.isTemp?'<small style="color:#999">* 사회보험 가입기준 해당자에 한함</small>':'<small style="color:#27ae60;font-weight:700">※ 1일 단기근무(급구) — 사회보험 공제 없음</small>'}`:''}<br>지급일: 근무일로부터 7일 이내 · 지급방법: 계좌이체`)}</tr>
+<tr>${s('임금')}${d(`시급 ${rate.toLocaleString()}원${wc?`<br><table style="width:100%;border-collapse:collapse;margin:6px 0;font-size:11.5px"><tr><td style="padding:3px 4px;color:#555">일급</td><td style="padding:3px 4px;text-align:right;font-weight:700">${wc.dailyPay.toLocaleString()}원</td></tr>${!report.isTemp?`<tr><td style="padding:3px 4px;color:#c0392b">국민연금 4.75%<small> *</small></td><td style="padding:3px 4px;text-align:right;color:#c0392b">-${pension.toLocaleString()}원</td></tr><tr><td style="padding:3px 4px;color:#c0392b">건강보험 3.595%+장기요양 0.472%<small> *</small></td><td style="padding:3px 4px;text-align:right;color:#c0392b">-${health.toLocaleString()}원</td></tr><tr style="border-top:1px solid #ccc"><td style="padding:4px 4px;font-weight:700">실지급 예상액<small> *</small></td><td style="padding:4px 4px;text-align:right;font-weight:700;color:#1a6cbf">${netPay.toLocaleString()}원</td></tr>`:''}</table>${!report.isTemp?'<small style="color:#999">* 사회보험 가입기준 해당자에 한함</small>':'<small style="color:#27ae60;font-weight:700">※ 1일 단기근무(급구) — 사회보험 공제 없음</small>'}`:''}<br>지급일: 근무일로부터 7일 이내 · 지급방법: 계좌이체`)}</tr>
 <tr>${s('휴게시간')}${d('근로기준법에 따라 4시간 근무 시마다 30분의 휴게시간(무급)이 부여됩니다.')}</tr>
 </table>
 
@@ -166,7 +166,7 @@ ${report.isTemp ? `
 <table style="width:100%;border-collapse:collapse;margin:6px 0;font-size:11.5px">
 <tr style="background:#f0f4ff"><td style="padding:5px 8px;border:1px solid #ccc;font-weight:700;width:30%">구분</td><td style="padding:5px 8px;border:1px solid #ccc;font-weight:700">가입 기준</td><td style="padding:5px 8px;border:1px solid #ccc;font-weight:700;text-align:right">근로자 부담률</td></tr>
 <tr><td style="padding:5px 8px;border:1px solid #ccc">국민연금</td><td style="padding:5px 8px;border:1px solid #ccc">1개월간 근로일수 8일 이상 또는 근로시간 60시간 이상, 또는 월소득 220만 원 이상</td><td style="padding:5px 8px;border:1px solid #ccc;text-align:right">4.75%</td></tr>
-<tr><td style="padding:5px 8px;border:1px solid #ccc">건강보험<br><small style="color:#777">(장기요양 포함)</small></td><td style="padding:5px 8px;border:1px solid #ccc">1개월간 근로일수 8일 이상 또는 근로시간 60시간 이상</td><td style="padding:5px 8px;border:1px solid #ccc;text-align:right">4.067%</td></tr>
+<tr><td style="padding:5px 8px;border:1px solid #ccc">건강보험<br><small style="color:#777">(장기요양 포함)</small></td><td style="padding:5px 8px;border:1px solid #ccc">1개월간 근로일수 8일 이상 또는 근로시간 60시간 이상</td><td style="padding:5px 8px;border:1px solid #ccc;text-align:right">3.595%+0.472%</td></tr>
 </table>
 <p style="color:#555;margin-top:4px">사업주(갑)도 동일한 비율을 부담합니다.</p>
 </div>`}
@@ -232,7 +232,7 @@ const buildTermContractBody = (contract, sigUrl, ceoSigUrl) => {
 <p style="font-size:12px;line-height:1.9;margin:0 0 4px 0">⑥ 지급방법: 근로자 명의 계좌 이체</p>
 
 <p style="font-weight:700;font-size:13px;margin:14px 0 6px;border-bottom:1px solid #ddd;padding-bottom:4px">제5조 (사회보험 적용)</p>
-<p style="font-size:12px;line-height:1.9;margin:0 0 4px 0">① 국민연금 및 건강보험: 단시간 근로자 기준에 따라 적용 여부를 판단하며, 적용 대상자의 경우 근로자 부담분을 임금에서 공제한다.<br/>- 국민연금: 근로자 부담분 4.75%<br/>- 건강보험: 근로자 부담분 4.067383%</p>
+<p style="font-size:12px;line-height:1.9;margin:0 0 4px 0">① 국민연금 및 건강보험: 단시간 근로자 기준에 따라 적용 여부를 판단하며, 적용 대상자의 경우 근로자 부담분을 임금에서 공제한다.<br/>- 국민연금: 근로자 부담분 4.75%<br/>- 건강보험: 근로자 부담분 3.595%, 장기요양보험: 건강보험료의 13.14% 절반(약 0.472%)</p>
 <p style="font-size:12px;line-height:1.9;margin:0 0 4px 0">② 고용보험: 근로자 부담분(0.9%)을 임금에서 공제하며, 사업주 부담분은 별도 납부한다.</p>
 <p style="font-size:12px;line-height:1.9;margin:0 0 4px 0">③ 산재보험: 사업주 전액 부담.</p>
 
@@ -4795,7 +4795,7 @@ export default function App() {
                         <tr><td className="py-0.5 text-gray-500">일급</td><td className="py-0.5 text-right font-bold">{atWc.dailyPay.toLocaleString()}원</td></tr>
                         {!attendanceForm.isTemp && <>
                           <tr><td className="py-0.5 text-red-600">국민연금 4.75% <span className="text-gray-400">*</span></td><td className="py-0.5 text-right text-red-600">-{atPension.toLocaleString()}원</td></tr>
-                          <tr><td className="py-0.5 text-red-600">건강보험 4.067% <span className="text-gray-400">*</span></td><td className="py-0.5 text-right text-red-600">-{atHealth.toLocaleString()}원</td></tr>
+                          <tr><td className="py-0.5 text-red-600">건강보험 3.595%+장기요양 0.472% <span className="text-gray-400">*</span></td><td className="py-0.5 text-right text-red-600">-{atHealth.toLocaleString()}원</td></tr>
                           <tr className="border-t border-gray-300"><td className="pt-1 font-bold">실지급 예상액 <span className="text-gray-400">*</span></td><td className="pt-1 text-right font-bold text-blue-700">{atNetPay.toLocaleString()}원</td></tr>
                         </>}
                       </tbody>
@@ -4839,7 +4839,7 @@ export default function App() {
                     </thead>
                     <tbody>
                       <tr><td className="border border-gray-300 px-1.5 py-1">국민연금</td><td className="border border-gray-300 px-1.5 py-1">월 근로일수 8일 이상 또는 근로시간 60시간 이상, 또는 월소득 220만 원 이상</td><td className="border border-gray-300 px-1.5 py-1 text-right">4.75%</td></tr>
-                      <tr><td className="border border-gray-300 px-1.5 py-1">건강보험<br/><span className="text-gray-500">(장기요양 포함)</span></td><td className="border border-gray-300 px-1.5 py-1">월 근로일수 8일 이상 또는 근로시간 60시간 이상</td><td className="border border-gray-300 px-1.5 py-1 text-right">4.067%</td></tr>
+                      <tr><td className="border border-gray-300 px-1.5 py-1">건강보험<br/><span className="text-gray-500">(장기요양 포함)</span></td><td className="border border-gray-300 px-1.5 py-1">월 근로일수 8일 이상 또는 근로시간 60시간 이상</td><td className="border border-gray-300 px-1.5 py-1 text-right">3.595%+0.472%</td></tr>
                     </tbody>
                   </table>
                   <p className="text-gray-500 mt-0.5">사업주(갑)도 동일한 비율을 부담합니다.</p>
