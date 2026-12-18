@@ -885,8 +885,14 @@ export default function App() {
     let grandTotalMeal = 0;
     let grandTotalInsurance = 0;
 
-    const FULL_INSURANCE_RATE = 0.0965; // 사업주 부담분 약 9.65% (4대보험 전면)
-    const PARTIAL_INSURANCE_RATE = 0.0215; // 사업주 부담분 약 2.15% (고용/산재만)
+    // 2026년 4대보험 요율 (근로자 공제 / 사업주 부담)
+    // 국민연금 4.75/4.75, 건강보험 3.595/3.595, 장기요양 건강보험료의 13.14% 절반(약 0.4724),
+    // 고용보험 실업급여 0.9/0.9 + 고용안정·직업능력개발 0.25(사업주, 150인 미만),
+    // 산재보험 0.86(사업주 전액, 도소매·음식·숙박업 0.8 + 출퇴근재해 0.06)
+    const WORKER_FULL_DEDUCTION_RATE = 0.09717386; // 근로자 공제 합계 약 9.7174% (산재 0%)
+    const WORKER_PARTIAL_DEDUCTION_RATE = 0.009; // 근로자 공제 고용보험 0.9%만
+    const FULL_INSURANCE_RATE = 0.10827386; // 사업주 부담 약 10.8274% (4대보험 전면)
+    const PARTIAL_INSURANCE_RATE = 0.0201; // 사업주 부담 2.01% (고용 1.15 + 산재 0.86)
     const MEAL_ALLOWANCE = 9900;
 
     Object.entries(schedules).forEach(([key, data]) => {
@@ -1516,8 +1522,8 @@ export default function App() {
                    <h4 className="text-gray-800 text-sm font-bold flex items-center gap-2"><AlertCircle size={16}/> 근로 기준 및 4대보험 안내</h4>
                    <ul className="text-[11px] text-gray-600 space-y-1.5 list-disc pl-4 leading-relaxed">
                      <li>매니저가 1일 근무 시 <strong>실 근로시간은 10시간</strong> 기준입니다.</li>
-                     <li><strong>주 15시간 이상(한 주에 2일 이상)</strong> 또는 <strong>월 60시간 이상(월 6일 이상)</strong> 근무 시 <strong>4대보험 전면 가입</strong> 대상입니다. (사업주 부담 약 9.65%)</li>
-                     <li>위 조건 미달 시에는 <strong>고용보험, 산재보험만 가입</strong>됩니다. (사업주 부담 약 2.15%)</li>
+                     <li><strong>주 15시간 이상(한 주에 2일 이상)</strong> 또는 <strong>월 60시간 이상(월 6일 이상)</strong> 근무 시 <strong>4대보험 전면 가입</strong> 대상입니다. (근로자 공제 약 9.72%, 사업주 부담 약 10.83%)</li>
+                     <li>위 조건 미달 시에는 <strong>고용보험, 산재보험만 가입</strong>됩니다. (근로자 공제 고용보험 0.9%, 사업주 부담 2.01%, 산재는 사업주 전액)</li>
                      <li>예상 인건비는 <strong>1일 급여 + 보험료 + 식대(9,900원)</strong>가 합산됩니다.</li>
                    </ul>
                  </div>
