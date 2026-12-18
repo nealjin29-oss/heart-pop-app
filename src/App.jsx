@@ -55,7 +55,9 @@ const HOURLY_RATE = 14000;
 const defaultWorkStart = (dateStr) => { const d = dateStr ? new Date(dateStr + 'T00:00:00') : new Date(); const day = d.getDay(); return (day === 0 || day === 6) ? '08:00' : '09:00'; };
 const PENSION_RATE  = 0.0475;       // 국민연금 근로자 부담
 const HEALTH_RATE   = 0.04067383;   // 건강보험 근로자 부담 (장기요양 포함)
-const EMP_INS_RATE  = 0.009;        // 고용보험 근로자 부담 (기간제 계약 적용)
+const EMP_INS_RATE  = 0.009;
+const EMP_INS_FROM = '2026-12-18'; // 이전 계약은 고용보험 사업주 전액 부담
+const empInsRateFor = (date) => (date && date >= EMP_INS_FROM) ? EMP_INS_RATE : 0;        // 고용보험 근로자 부담 (기간제 계약 적용)
 const INS_RATE      = PENSION_RATE + HEALTH_RATE + EMP_INS_RATE; // 기간제 전체 공제율
 const EMPLOYER_INFO = {
   bizName: '권선동 하트뻥튀기', ceo: '정윤이',
@@ -110,7 +112,7 @@ const buildContractBody = (report, sigUrl, siteName, ceoSigUrl) => {
   const wc = calcWorkFromTimes(report.workStart, report.workEnd, rate);
   const pension  = (wc && !report.isTemp) ? Math.round(wc.dailyPay * PENSION_RATE) : 0;
   const health   = (wc && !report.isTemp) ? Math.round(wc.dailyPay * HEALTH_RATE)  : 0;
-  const empIns   = (wc && !report.isTemp) ? Math.round(wc.dailyPay * EMP_INS_RATE) : 0;
+  const empIns   = (wc && !report.isTemp) ? Math.round(wc.dailyPay * empInsRateFor(report.date)) : 0;
   const insTotal = pension + health + empIns;
   const netPay   = wc ? wc.dailyPay - insTotal : 0;
   const s = (t) => `<td style="padding:9px 12px;border:1px solid #ccc;background:#f8f8f8;font-weight:700;font-size:12px;white-space:nowrap">${t}</td>`;
@@ -4766,7 +4768,7 @@ export default function App() {
         const atWc = calcWorkFromTimes(attendanceForm.workStart, attendanceForm.workEnd, workerRate);
         const atPension  = (atWc && !attendanceForm.isTemp) ? Math.round(atWc.dailyPay * PENSION_RATE) : 0;
         const atHealth   = (atWc && !attendanceForm.isTemp) ? Math.round(atWc.dailyPay * HEALTH_RATE)  : 0;
-        const atEmpIns   = (atWc && !attendanceForm.isTemp) ? Math.round(atWc.dailyPay * EMP_INS_RATE) : 0;
+        const atEmpIns   = (atWc && !attendanceForm.isTemp) ? Math.round(atWc.dailyPay * empInsRateFor(attendanceForm.date)) : 0;
         const atInsTotal = atPension + atHealth + atEmpIns;
         const atNetPay   = atWc ? atWc.dailyPay - atInsTotal : 0;
         const today = attendanceForm.date;
