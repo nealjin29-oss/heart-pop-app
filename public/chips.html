@@ -292,14 +292,15 @@ async function assetTransferConfirm(){
     showToast(item+' '+n+' '+from+' → '+dest+' 이동됨');
   }catch(e){ showToast('이동 실패',false); }
 }
-async function assetSet(item){
-  const cur = Number(assets[assetLoc][item])||0;
-  const v = prompt(item+' 재고 수량을 입력하세요 ('+assetLoc+')', cur);
-  if (v===null) return;
-  const n = Number(v);
-  if (!isFinite(n) || n < 0) { showToast('숫자를 입력하세요', false); return; }
-  try { await setDoc(assetRefs[assetLoc], { [item]: n }, { merge:true }); showToast(item+' '+n+' 저장됨'); }
-  catch(e){ showToast('저장 실패', false); }
+let setItem=null, setQty=0;
+function assetSetOpen(item){
+  if (setItem===item){ setItem=null; render(); return; }
+  setItem=item; xferItem=null; setQty=Number(assets[assetLoc][item])||0; render();
+}
+async function assetSetConfirm(){
+  const item=setItem; if(!item) return;
+  try{ await setDoc(assetRefs[assetLoc],{[item]:Math.round(setQty*10)/10},{merge:true}); setItem=null; showToast(item+' 저장됨'); }
+  catch(e){ showToast('저장 실패',false); }
 }
 
 // ── firebase ─────────────────────────────────────
@@ -811,6 +812,16 @@ function render() {
             <button onclick="window._xferCancel()" class="tap py-2.5 rounded-lg bg-white border border-gray-200 text-[12px] font-black text-gray-500">취소</button>
             <button onclick="window._xferConfirm()" class="tap py-2.5 rounded-lg bg-blue-600 text-[12px] font-black text-white">이동 확정</button>
           </div>
+        </div>`:''}${setItem===item?`<div class="px-2 py-2 bg-emerald-50">
+          <p class="text-[10px] font-black text-emerald-700 mb-1.5">${item} 재고 입력 · ${assetLoc}</p>
+          <div class="flex items-center justify-center gap-1 flex-wrap">
+            ${(unit==='kg'?[-10,-1,-0.1,0.1,1,10]:[-100,-10,-1,1,10,100]).map(d=>`<button onclick="window._setQty(${d})" class="tap px-3 py-2.5 rounded-lg ${d<0?'bg-red-100 text-red-500':'bg-emerald-100 text-emerald-600'} text-[12px] font-black">${d>0?'+':''}${d}</button>`).join('')}
+          </div>
+          <p class="text-center text-[22px] font-black text-gray-900 my-1">${Math.round(setQty*10)/10}<span class="text-[10px] text-gray-400"> ${unit}</span></p>
+          <div class="grid grid-cols-2 gap-1">
+            <button onclick="window._setCancel()" class="tap py-2.5 rounded-lg bg-white border border-gray-200 text-[12px] font-black text-gray-500">취소</button>
+            <button onclick="window._setConfirm()" class="tap py-2.5 rounded-lg bg-emerald-600 text-[12px] font-black text-white">저장</button>
+          </div>
         </div>`:''}`;}).join('')}
       </div>
     </div>`).join('');
@@ -1256,7 +1267,10 @@ function render() {
   window._tab=v=>{ tab=v; render(); };
   window._assetLoc=v=>{ assetLoc=v; render(); };
   window._assetAdj=assetAdj;
-  window._assetSet=assetSet;
+  window._assetSet=assetSetOpen;
+  window._setQty=d=>{setQty=Math.max(0,Math.round((setQty+d)*10)/10);render();};
+  window._setCancel=()=>{setItem=null;render();};
+  window._setConfirm=assetSetConfirm;
   window._assetTransfer=assetTransferOpen;
   window._xferDest=d=>{xferDest=d;render();};
   window._xferQty=d=>{xferQty=Math.max(0,xferQty+d);render();};
