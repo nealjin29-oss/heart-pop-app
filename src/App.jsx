@@ -1265,7 +1265,7 @@ export default function App() {
     const _newTea = (Number(updated.teaSales?.count)||0) * TEA_UNIT_PRICE;
     const oldBags = editData.popBags ?? null; // 과거 보고서(popBags 없음)는 차감된 적 없어 보정 안 함
     const newBags = popBagsFrom(total, _newChip, _newTea);
-    updated.popBags = newBags;
+    if (oldBags !== null) updated.popBags = newBags; else delete updated.popBags;
     try {
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', id), updated, { merge: true });
       const assetDir = assetDirFor(updated.location);
