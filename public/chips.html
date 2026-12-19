@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" data-build="1797578209926">
+<html lang="ko" data-build="1797646802111">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -331,6 +331,9 @@ ALL_LOCS.forEach(d => onSnapshot(refs[d], snap => { stocks[d] = snap.exists() ? 
 ALL_LOCS.forEach(d => onSnapshot(assetRefs[d], snap => { assets[d] = snap.exists() ? snap.data() : {}; dataRender(); }));
 onSnapshot(query(collection(db,'artifacts',APPID,'public','data','assetLog'), orderBy('ts','desc'), limit(30)),
   snap => { assetLogs = snap.docs.map(d=>d.data()); dataRender(); }, ()=>{});
+let dailyReports = null;
+onSnapshot(query(collection(db,'artifacts',APPID,'public','data','reports'), orderBy('timestamp','desc'), limit(80)),
+  snap => { dailyReports = snap.docs.map(d=>d.data()); dataRender(); }, ()=>{ dailyReports = []; });
 onAuthStateChanged(auth, u => { authOk=!!u; dataRender(); });
 signInAnonymously(auth).catch(()=>{});
 
@@ -713,7 +716,7 @@ function render() {
   const tabBar = `
   <div class="sticky top-0 z-30 bg-white border-b border-gray-200 px-2 py-1.5">
     <div class="grid grid-cols-7 gap-0.5 bg-gray-100 rounded-xl p-0.5">
-      ${[['counting','카운팅'],['assets','자산'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측']].map(([k,label])=>`
+      ${[['counting','카운팅'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측'],['assets','자산'],['daily','일일요약']].map(([k,label])=>`
         <button onclick="window._tab('${k}')"
           class="tap py-1.5 rounded-[9px] text-[10px] font-black whitespace-nowrap transition-all
             ${tab===k?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${label}</button>
@@ -1252,6 +1255,42 @@ function render() {
   // ── 매출 예측 탭 ──
   } else if (tab === 'forecast') {
     content = forecastTabHtml();
+
+  // ── 일일요약 탭 ──
+  } else if (tab === 'daily') {
+    if (!dailyReports) {
+      content = '<p class="px-3 py-6 text-center text-[11px] text-gray-400">불러오는 중…</p>';
+    } else {
+      const byDate = {};
+      dailyReports.forEach(r => {
+        const d = r.date || ''; if (!d) return;
+        const g = byDate[d] = byDate[d] || { date:d, total:0, sejong:null, pocheon:null, chips:0, tea:0, bags:0 };
+        const tot = Number(r.totalSales) || ((Number(r.sales?.cash)||0)+(Number(r.sales?.card)||0));
+        g.total += tot;
+        if (r.location === '하행선') g.sejong = tot;
+        if (r.location === '상행선') g.pocheon = tot;
+        g.chips += (Number(r.chipSales?.freeCount)||0) + (Number(r.chipSales?.taxCount)||0);
+        g.tea += Number(r.teaSales?.count) || 0;
+        g.bags += Number(r.popBags) || 0;
+      });
+      const days = Object.values(byDate).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,31);
+      const won = n => n==null ? '—' : n.toLocaleString()+'원';
+      const rows = days.map(g=>`
+        <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
+          <div class="flex items-baseline justify-between">
+            <span class="text-[12px] font-black text-gray-900">${g.date}</span>
+            <span class="text-[13px] font-black text-gray-900">${won(g.total)}</span>
+          </div>
+          <div class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-gray-500">
+            <span>세종 ${won(g.sejong)}</span><span>포천 ${won(g.pocheon)}</span>
+            <span>칩 ${g.chips}개</span><span>쌍화차 ${g.tea}잔</span><span>뻥튀기 ${g.bags}봉지</span>
+          </div>
+        </div>`).join('');
+      content = `<div class="px-2 pt-2 pb-4 flex flex-col gap-1.5">
+        <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">일일 요약 (마감보고 기준, 최근 31일)</p>
+        ${rows || '<p class="px-3 py-6 text-center text-[11px] text-gray-400">마감보고가 없어요.</p>'}
+      </div>`;
+    }
   }
 
   document.getElementById('root').innerHTML = `
