@@ -332,7 +332,7 @@ ALL_LOCS.forEach(d => onSnapshot(assetRefs[d], snap => { assets[d] = snap.exists
 onSnapshot(query(collection(db,'artifacts',APPID,'public','data','assetLog'), orderBy('ts','desc'), limit(30)),
   snap => { assetLogs = snap.docs.map(d=>d.data()); dataRender(); }, ()=>{});
 let dailyReports = null;
-onSnapshot(query(collection(db,'artifacts',APPID,'public','data','reports'), orderBy('timestamp','desc'), limit(80)),
+onSnapshot(query(collection(db,'artifacts',APPID,'public','data','reports'), orderBy('timestamp','desc'), limit(400)),
   snap => { dailyReports = snap.docs.map(d=>d.data()); dataRender(); }, ()=>{ dailyReports = []; });
 onAuthStateChanged(auth, u => { authOk=!!u; dataRender(); });
 signInAnonymously(auth).catch(()=>{});
@@ -716,7 +716,7 @@ function render() {
   const tabBar = `
   <div class="sticky top-0 z-30 bg-white border-b border-gray-200 px-2 py-1.5">
     <div class="grid grid-cols-7 gap-0.5 bg-gray-100 rounded-xl p-0.5">
-      ${[['counting','카운팅'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측'],['assets','자산'],['daily','일일요약']].map(([k,label])=>`
+      ${[['counting','카운팅'],['stock','재고'],['ranking','순위'],['sales','판매기록'],['margin','마진'],['forecast','매출 예측'],['assets','자산'],['daily','일일요약'],['monthly','월별요약']].map(([k,label])=>`
         <button onclick="window._tab('${k}')"
           class="tap py-1.5 rounded-[9px] text-[10px] font-black whitespace-nowrap transition-all
             ${tab===k?'bg-white text-gray-900 shadow-sm':'text-gray-400'}">${label}</button>
@@ -1303,6 +1303,52 @@ function render() {
       }).join('');
       content = `<div class="px-2 pt-2 pb-4 flex flex-col gap-1.5">
         <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">일일 요약 · 개수 (최근 14일, 연한 쪽 세종 · 진한 쪽 포천)</p>
+        ${rows || '<p class="px-3 py-6 text-center text-[11px] text-gray-400">마감보고가 없어요.</p>'}
+      </div>`;
+    }
+
+  // ── 월별요약 탭 ──
+  } else if (tab === 'monthly') {
+    if (!dailyReports) {
+      content = '<p class="px-3 py-6 text-center text-[11px] text-gray-400">불러오는 중…</p>';
+    } else {
+      const byMonth = {};
+      dailyReports.forEach(r => {
+        const m = (r.date || '').slice(0,7); if (m.length < 7) return;
+        const g = byMonth[m] = byMonth[m] || { month:m, days:new Set(), sejong:{chips:0,tea:0,bags:0}, pocheon:{chips:0,tea:0,bags:0} };
+        g.days.add(r.date);
+        const tot = Number(r.totalSales) || ((Number(r.sales?.cash)||0)+(Number(r.sales?.card)||0));
+        const chips = (Number(r.chipSales?.freeCount)||0) + (Number(r.chipSales?.taxCount)||0);
+        const tea = Number(r.teaSales?.count) || 0;
+        const bags = Math.max(0, Math.round((tot - chips*13000 - tea*6000)/5000));
+        const side = r.location === '하행선' ? g.sejong : r.location === '상행선' ? g.pocheon : null;
+        if (side) { side.chips += chips; side.tea += tea; side.bags += bags; }
+      });
+      const months = Object.values(byMonth).sort((a,b)=>a.month.localeCompare(b.month)).slice(-12);
+      const sum = (g,k) => g.sejong[k] + g.pocheon[k];
+      const maxV = Math.max(1, ...months.flatMap(g=>[sum(g,'chips'),sum(g,'tea'),sum(g,'bags')]));
+      const bar = (g,k,color) => {
+        const sj = g.sejong[k], pc = g.pocheon[k];
+        return `<div class="flex items-center gap-1">
+          <div class="flex h-2.5" style="width:${Math.round((sj+pc)/maxV*100)}%">
+            <div style="width:${sj+pc?Math.round(sj/(sj+pc)*100):0}%;background:${color};opacity:.45;border-radius:3px 0 0 3px"></div>
+            <div style="width:${sj+pc?100-Math.round(sj/(sj+pc)*100):0}%;background:${color};border-radius:0 3px 3px 0"></div>
+          </div>
+          <span class="text-[10px] font-bold text-gray-700">${sj+pc}</span>
+          <span class="text-[9px] text-gray-400">세종 ${sj} · 포천 ${pc}</span>
+        </div>`;
+      };
+      const rows = months.slice().reverse().map(g=>`
+        <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
+          <div class="text-[12px] font-black text-gray-900 mb-1">${g.month} <span class="text-[10px] font-bold text-gray-400">영업 ${g.days.size}일</span></div>
+          <div class="grid grid-cols-[52px_1fr] items-center gap-y-1">
+            <span class="text-[10px] text-gray-500">칩</span>${bar(g,'chips','#f59e0b')}
+            <span class="text-[10px] text-gray-500">쌍화차</span>${bar(g,'tea','#b45309')}
+            <span class="text-[10px] text-gray-500">뻥튀기</span>${bar(g,'bags','#111827')}
+          </div>
+        </div>`).join('');
+      content = `<div class="px-2 pt-2 pb-4 flex flex-col gap-1.5">
+        <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">월별 요약 · 개수 (최근 12개월, 연한 쪽 세종 · 진한 쪽 포천)</p>
         ${rows || '<p class="px-3 py-6 text-center text-[11px] text-gray-400">마감보고가 없어요.</p>'}
       </div>`;
     }
