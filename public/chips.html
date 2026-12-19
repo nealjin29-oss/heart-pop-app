@@ -1271,7 +1271,10 @@ function render() {
         if (r.location === '상행선') g.pocheon = tot;
         g.chips += (Number(r.chipSales?.freeCount)||0) + (Number(r.chipSales?.taxCount)||0);
         g.tea += Number(r.teaSales?.count) || 0;
-        g.bags += Number(r.popBags) || 0;
+        // 뻥튀기 봉지 수는 아카이브가 없어 매출에서 추론: (총매출-칩-쌍화차)/5,000
+        const chipAmt = ((Number(r.chipSales?.freeCount)||0)+(Number(r.chipSales?.taxCount)||0))*13000;
+        const teaAmt = (Number(r.teaSales?.count)||0)*6000;
+        g.bags += Math.max(0, Math.round((tot - chipAmt - teaAmt)/5000));
       });
       const days = Object.values(byDate).sort((a,b)=>a.date.localeCompare(b.date)).slice(-14);
       const maxV = Math.max(1, ...days.flatMap(g=>[g.chips,g.tea,g.bags]));
