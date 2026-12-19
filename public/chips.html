@@ -1273,21 +1273,20 @@ function render() {
         g.tea += Number(r.teaSales?.count) || 0;
         g.bags += Number(r.popBags) || 0;
       });
-      const days = Object.values(byDate).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,31);
-      const won = n => n==null ? '—' : n.toLocaleString()+'원';
-      const rows = days.map(g=>`
+      const days = Object.values(byDate).sort((a,b)=>a.date.localeCompare(b.date)).slice(-14);
+      const maxV = Math.max(1, ...days.flatMap(g=>[g.chips,g.tea,g.bags]));
+      const bar = (v,color) => `<div class="flex items-center gap-1"><div class="h-2.5 rounded" style="width:${Math.round(v/maxV*100)}%;min-width:${v>0?3:0}px;background:${color}"></div><span class="text-[10px] font-bold text-gray-700">${v}</span></div>`;
+      const rows = days.slice().reverse().map(g=>`
         <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
-          <div class="flex items-baseline justify-between">
-            <span class="text-[12px] font-black text-gray-900">${g.date}</span>
-            <span class="text-[13px] font-black text-gray-900">${won(g.total)}</span>
-          </div>
-          <div class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-gray-500">
-            <span>세종 ${won(g.sejong)}</span><span>포천 ${won(g.pocheon)}</span>
-            <span>칩 ${g.chips}개</span><span>쌍화차 ${g.tea}잔</span><span>뻥튀기 ${g.bags}봉지</span>
+          <div class="text-[12px] font-black text-gray-900 mb-1">${g.date}</div>
+          <div class="grid grid-cols-[52px_1fr] items-center gap-y-1">
+            <span class="text-[10px] text-gray-500">칩</span>${bar(g.chips,'#f59e0b')}
+            <span class="text-[10px] text-gray-500">쌍화차</span>${bar(g.tea,'#b45309')}
+            <span class="text-[10px] text-gray-500">뻥튀기</span>${bar(g.bags,'#111827')}
           </div>
         </div>`).join('');
       content = `<div class="px-2 pt-2 pb-4 flex flex-col gap-1.5">
-        <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">일일 요약 (마감보고 기준, 최근 31일)</p>
+        <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">일일 요약 · 개수 (최근 14일, 마감보고 기준)</p>
         ${rows || '<p class="px-3 py-6 text-center text-[11px] text-gray-400">마감보고가 없어요.</p>'}
       </div>`;
     }
