@@ -1071,6 +1071,7 @@ export default function App() {
       const _chipAmt = ((Number(formData.chipSales?.freeCount)||0)+(Number(formData.chipSales?.taxCount)||0)) * CHIP_UNIT_PRICE;
       const _teaAmt = (Number(formData.teaSales?.count)||0) * TEA_UNIT_PRICE;
       const popBags = popBagsFrom(total, _chipAmt, _teaAmt);
+      const teaCups = Number(formData.teaSales?.count) || 0;
       await setDoc(docRef, {
         ...formDataCore,
         photos: uploadedPhotos,
@@ -1087,6 +1088,7 @@ export default function App() {
         })(),
         totalSales: total,
         popBags,
+        teaCups,
         checklist: formChecklist,
         timestamp: new Date().toISOString()
       });
@@ -1102,6 +1104,14 @@ export default function App() {
           { '비닐': increment(-popBags), '빵끈': increment(-popBags) }, { merge: true });
         await logAsset(assetDir, '비닐', -popBags, '마감보고 차감', docId);
         await logAsset(assetDir, '빵끈', -popBags, '마감보고 차감', docId);
+      }
+      // 쌍화차 1잔당 쌍화분말 2개·단열종이컵 1개·뚜껑 1개 자산 차감
+      if (assetDir && teaCups > 0) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
+          { '쌍화분말': increment(-2*teaCups), '단열종이컵(10oz)': increment(-teaCups), '뚜껑': increment(-teaCups) }, { merge: true });
+        await logAsset(assetDir, '쌍화분말', -2*teaCups, '마감보고 차감', docId);
+        await logAsset(assetDir, '단열종이컵(10oz)', -teaCups, '마감보고 차감', docId);
+        await logAsset(assetDir, '뚜껑', -teaCups, '마감보고 차감', docId);
       }
       setShowSubmitModal(true);
       const cashPct = total > 0 ? ((cashVal / total) * 100).toFixed(1) : '0.0';
@@ -1209,6 +1219,13 @@ export default function App() {
           await logAsset(assetDir, '비닐', rep.popBags, '보고서 삭제 복원', id);
           await logAsset(assetDir, '빵끈', rep.popBags, '보고서 삭제 복원', id);
         }
+        if (assetDir && rep.teaCups > 0) {
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
+            { '쌍화분말': increment(2*rep.teaCups), '단열종이컵(10oz)': increment(rep.teaCups), '뚜껑': increment(rep.teaCups) }, { merge: true });
+          await logAsset(assetDir, '쌍화분말', 2*rep.teaCups, '보고서 삭제 복원', id);
+          await logAsset(assetDir, '단열종이컵(10oz)', rep.teaCups, '보고서 삭제 복원', id);
+          await logAsset(assetDir, '뚜껑', rep.teaCups, '보고서 삭제 복원', id);
+        }
       }
       await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', col, id));
       setDeleteConfirmId(null);
@@ -1266,6 +1283,9 @@ export default function App() {
     const oldBags = editData.popBags ?? null; // 과거 보고서(popBags 없음)는 차감된 적 없어 보정 안 함
     const newBags = popBagsFrom(total, _newChip, _newTea);
     if (oldBags !== null) updated.popBags = newBags; else delete updated.popBags;
+    const oldTeaCups = editData.teaCups ?? null; // 과거 보고서(teaCups 없음)는 차감된 적 없어 보정 안 함
+    const newTeaCups = Number(updated.teaSales?.count) || 0;
+    if (oldTeaCups !== null) updated.teaCups = newTeaCups; else delete updated.teaCups;
     try {
       await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'reports', id), updated, { merge: true });
       const assetDir = assetDirFor(updated.location);
@@ -1275,6 +1295,14 @@ export default function App() {
           { '비닐': increment(-diff), '빵끈': increment(-diff) }, { merge: true });
         await logAsset(assetDir, '비닐', -diff, '보고서 수정 보정', id);
         await logAsset(assetDir, '빵끈', -diff, '보고서 수정 보정', id);
+      }
+      const teaDiff = oldTeaCups === null ? 0 : newTeaCups - oldTeaCups;
+      if (assetDir && teaDiff !== 0) {
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'assetInventory', assetDir),
+          { '쌍화분말': increment(-2*teaDiff), '단열종이컵(10oz)': increment(-teaDiff), '뚜껑': increment(-teaDiff) }, { merge: true });
+        await logAsset(assetDir, '쌍화분말', -2*teaDiff, '보고서 수정 보정', id);
+        await logAsset(assetDir, '단열종이컵(10oz)', -teaDiff, '보고서 수정 보정', id);
+        await logAsset(assetDir, '뚜껑', -teaDiff, '보고서 수정 보정', id);
       }
       setEditReportId(null);
       setEditData(null);
