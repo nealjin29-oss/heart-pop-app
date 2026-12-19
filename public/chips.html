@@ -1264,32 +1264,45 @@ function render() {
       const byDate = {};
       dailyReports.forEach(r => {
         const d = r.date || ''; if (!d) return;
-        const g = byDate[d] = byDate[d] || { date:d, total:0, sejong:null, pocheon:null, chips:0, tea:0, bags:0 };
+        const g = byDate[d] = byDate[d] || { date:d, sejong:null, pocheon:null };
         const tot = Number(r.totalSales) || ((Number(r.sales?.cash)||0)+(Number(r.sales?.card)||0));
-        g.total += tot;
-        if (r.location === '하행선') g.sejong = tot;
-        if (r.location === '상행선') g.pocheon = tot;
-        g.chips += (Number(r.chipSales?.freeCount)||0) + (Number(r.chipSales?.taxCount)||0);
-        g.tea += Number(r.teaSales?.count) || 0;
+        const chips = (Number(r.chipSales?.freeCount)||0) + (Number(r.chipSales?.taxCount)||0);
+        const tea = Number(r.teaSales?.count) || 0;
         // 뻥튀기 봉지 수는 아카이브가 없어 매출에서 추론: (총매출-칩-쌍화차)/5,000
-        const chipAmt = ((Number(r.chipSales?.freeCount)||0)+(Number(r.chipSales?.taxCount)||0))*13000;
-        const teaAmt = (Number(r.teaSales?.count)||0)*6000;
-        g.bags += Math.max(0, Math.round((tot - chipAmt - teaAmt)/5000));
+        const bags = Math.max(0, Math.round((tot - chips*13000 - tea*6000)/5000));
+        const one = { chips, tea, bags };
+        if (r.location === '하행선') g.sejong = one;
+        if (r.location === '상행선') g.pocheon = one;
       });
       const days = Object.values(byDate).sort((a,b)=>a.date.localeCompare(b.date)).slice(-14);
-      const maxV = Math.max(1, ...days.flatMap(g=>[g.chips,g.tea,g.bags]));
-      const bar = (v,color) => `<div class="flex items-center gap-1"><div class="h-2.5 rounded" style="width:${Math.round(v/maxV*100)}%;min-width:${v>0?3:0}px;background:${color}"></div><span class="text-[10px] font-bold text-gray-700">${v}</span></div>`;
-      const rows = days.slice().reverse().map(g=>`
-        <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
-          <div class="text-[12px] font-black text-gray-900 mb-1">${g.date}</div>
-          <div class="grid grid-cols-[52px_1fr] items-center gap-y-1">
-            <span class="text-[10px] text-gray-500">칩</span>${bar(g.chips,'#f59e0b')}
-            <span class="text-[10px] text-gray-500">쌍화차</span>${bar(g.tea,'#b45309')}
-            <span class="text-[10px] text-gray-500">뻥튀기</span>${bar(g.bags,'#111827')}
+      const sum = (g,k) => (g.sejong?.[k]||0) + (g.pocheon?.[k]||0);
+      const maxV = Math.max(1, ...days.flatMap(g=>[sum(g,'chips'),sum(g,'tea'),sum(g,'bags')]));
+      const bar = (g,k,color) => {
+        const sj = g.sejong?.[k]||0, pc = g.pocheon?.[k]||0;
+        return `<div class="flex items-center gap-1">
+          <div class="flex h-2.5" style="width:${Math.round((sj+pc)/maxV*100)}%">
+            <div style="width:${sj+pc?Math.round(sj/(sj+pc)*100):0}%;background:${color};opacity:.45;border-radius:3px 0 0 3px"></div>
+            <div style="width:${sj+pc?100-Math.round(sj/(sj+pc)*100):0}%;background:${color};border-radius:0 3px 3px 0"></div>
           </div>
-        </div>`).join('');
+          <span class="text-[10px] font-bold text-gray-700">${sj+pc}</span>
+          <span class="text-[9px] text-gray-400">세종 ${sj} · 포천 ${pc}</span>
+        </div>`;
+      };
+      const rows = days.slice().reverse().map(g=>{
+        const badge = !g.sejong ? '<span class="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black">포천만 제출</span>'
+          : !g.pocheon ? '<span class="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black">세종만 제출</span>' : '';
+        return `
+        <div class="bg-white rounded-xl border border-gray-200 px-3 py-2">
+          <div class="text-[12px] font-black text-gray-900 mb-1">${g.date}${badge}</div>
+          <div class="grid grid-cols-[52px_1fr] items-center gap-y-1">
+            <span class="text-[10px] text-gray-500">칩</span>${bar(g,'chips','#f59e0b')}
+            <span class="text-[10px] text-gray-500">쌍화차</span>${bar(g,'tea','#b45309')}
+            <span class="text-[10px] text-gray-500">뻥튀기</span>${bar(g,'bags','#111827')}
+          </div>
+        </div>`;
+      }).join('');
       content = `<div class="px-2 pt-2 pb-4 flex flex-col gap-1.5">
-        <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">일일 요약 · 개수 (최근 14일, 마감보고 기준)</p>
+        <p class="px-1 text-[10px] font-black text-gray-500 tracking-widest">일일 요약 · 개수 (최근 14일, 연한 쪽 세종 · 진한 쪽 포천)</p>
         ${rows || '<p class="px-3 py-6 text-center text-[11px] text-gray-400">마감보고가 없어요.</p>'}
       </div>`;
     }
