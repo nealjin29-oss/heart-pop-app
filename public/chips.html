@@ -1335,7 +1335,7 @@ function render() {
             <div style="width:${sj+pc?100-Math.round(sj/(sj+pc)*100):0}%;background:${color};border-radius:0 3px 3px 0"></div>
           </div>
           <span class="text-[10px] font-bold text-gray-700">${sj+pc}</span>
-          <span class="text-[9px] text-gray-400">세종 ${sj} · 포천 ${pc}</span>
+          <span class="text-[9px] text-gray-400">일평균 ${g.days.size ? ((sj+pc)/g.days.size).toFixed(1) : '0.0'} · 세종 ${sj} · 포천 ${pc}</span>
         </div>`;
       };
       const rows = months.slice().reverse().map(g=>`
